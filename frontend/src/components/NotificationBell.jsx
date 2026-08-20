@@ -58,7 +58,7 @@ export default function NotificationBell() {
         const reg = await navigator.serviceWorker.ready;
         const sub = await reg.pushManager.getSubscription();
         if (sub) setPushState("on");
-      } catch { /* noop */ }
+      } catch (e) { console.warn("push subscription check failed", e); }
     })();
   }, []);
 

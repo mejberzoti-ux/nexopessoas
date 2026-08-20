@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { api, listFromCsv, linesToList, fileToBase64 } from "@/lib/api";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import { toast } from "sonner";
@@ -132,8 +132,8 @@ function ResumeTab() {
 
 function JobsTab() {
   const [jobs, setJobs] = useState([]);
-  const load = () => api.get("/jobs").then((r) => setJobs(r.data.jobs));
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => api.get("/jobs").then((r) => setJobs(r.data.jobs)), []);
+  useEffect(() => { load(); }, [load]);
 
   const apply = async (id) => {
     try {
@@ -159,8 +159,8 @@ function JobsTab() {
           </div>
           <p className="mt-2 text-sm text-[#263238] line-clamp-2">{j.description}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {(j.requirements || []).slice(0, 4).map((r, i) => (
-              <span key={i} className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-[#263238]">{r}</span>
+            {(j.requirements || []).slice(0, 4).map((r) => (
+              <span key={r} className="rounded-full bg-slate-100 px-2 py-0.5 text-xs text-[#263238]">{r}</span>
             ))}
           </div>
           <div className="mt-3 flex items-center gap-3 text-xs text-[#667085]">
@@ -247,7 +247,7 @@ function GamesTab() {
             <div className="mt-5 rounded-xl bg-[#20B486]/5 border border-[#20B486]/20 p-4">
               <p className="text-sm font-semibold text-[#20B486] flex items-center gap-1.5"><Sparkles className="h-4 w-4" /> Habilidades adicionadas ao seu currículo</p>
               <div className="mt-2 flex flex-wrap gap-1.5">
-                {result.added_skills.map((s, i) => <span key={i} className="rounded-full bg-white border border-[#20B486]/30 px-2 py-0.5 text-xs text-[#263238]">{s}</span>)}
+                {result.added_skills.map((s) => <span key={s} className="rounded-full bg-white border border-[#20B486]/30 px-2 py-0.5 text-xs text-[#263238]">{s}</span>)}
               </div>
             </div>
           )}
@@ -276,7 +276,7 @@ function GamesTab() {
         <div className="mt-4 grid gap-2">
           {q.options.map((opt, i) => (
             <button
-              key={i}
+              key={opt}
               data-testid={`game-option-${i}`}
               onClick={() => choose(q.id, i)}
               className={`text-left rounded-xl border px-4 py-3 text-sm transition-colors ${

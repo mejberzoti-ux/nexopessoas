@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { api, brl, fileToBase64, downloadFile } from "@/lib/api";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
@@ -19,8 +19,8 @@ const TABS = [
 function FeriasTab() {
   const [vacs, setVacs] = useState([]);
   const [f, setF] = useState({ start_date: "", end_date: "", days: "" });
-  const load = () => api.get("/vacation/me").then((r) => setVacs(r.data.vacations));
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => api.get("/vacation/me").then((r) => setVacs(r.data.vacations)), []);
+  useEffect(() => { load(); }, [load]);
   const submit = async () => {
     if (!f.start_date || !f.end_date) return toast.error("Informe as datas");
     try {
@@ -45,8 +45,8 @@ function FeriasTab() {
         <h3 className="font-display font-bold text-[#173B67] mb-3">Minhas solicitações</h3>
         {vacs.length === 0 && <p className="text-sm text-[#667085]">Nenhuma solicitação.</p>}
         <div className="space-y-2">
-          {vacs.map((v, i) => (
-            <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
+          {vacs.map((v) => (
+            <div key={v.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
               <span>{v.start_date} → {v.end_date} ({v.days} dias)</span>
               <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: v.status === "aprovado" ? "#20B48620" : v.status === "rejeitado" ? "#E9826E20" : "#7257C720", color: v.status === "aprovado" ? "#20B486" : v.status === "rejeitado" ? "#E9826E" : "#7257C7" }}>{v.status}</span>
             </div>
@@ -65,12 +65,12 @@ function EmpDevTab() {
   const [active, setActive] = useState(null);
   const [scores, setScores] = useState({});
   const [comment, setComment] = useState("");
-  const load = () => {
+  const load = useCallback(() => {
     api.get("/evaluations/me").then((r) => setEvals(r.data.evaluations));
     api.get("/career-tracks").then((r) => { setTracks(r.data.tracks); setMyRole(r.data.my_role || ""); });
     api.get("/contracts/me").then((r) => setContracts(r.data.contracts));
-  };
-  useEffect(() => { load(); }, []);
+  }, []);
+  useEffect(() => { load(); }, [load]);
 
   const signContract = async (id) => {
     try {
@@ -148,7 +148,7 @@ function EmpDevTab() {
               <p className="font-semibold text-[#173B67] text-sm mb-2">{t.role} {myRole && t.role.toLowerCase() === myRole.toLowerCase() && <span className="text-xs text-[#20B486]">· seu cargo</span>}</p>
               <div className="space-y-1.5">
                 {t.steps.map((s, i) => (
-                  <div key={i} className="flex items-start gap-2 text-sm">
+                  <div key={`${t.id}-${s.title}`} className="flex items-start gap-2 text-sm">
                     <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full bg-[#2C75B9]/10 text-[#2C75B9] text-xs flex items-center justify-center font-bold">{i + 1}</span>
                     <div><span className="font-semibold text-[#263238]">{s.title}</span>{s.competencies?.length > 0 && <span className="text-xs text-[#667085]"> · {s.competencies.join(", ")}</span>}{s.description && <p className="text-xs text-[#667085]">{s.description}</p>}</div>
                   </div>
@@ -205,7 +205,7 @@ function BenefitsTab() {
       {cards.map((c, i) => {
         const meta = c.provider_meta || {};
         return (
-          <div key={i} data-testid={`benefit-card-${i}`} className="rounded-2xl p-5 text-white shadow-lg"
+          <div key={c.id || c.card_number_masked} data-testid={`benefit-card-${i}`} className="rounded-2xl p-5 text-white shadow-lg"
             style={{ background: `linear-gradient(135deg, ${meta.color || "#173B67"}, #263238)` }}>
             <div className="flex items-center justify-between">
               <span className="font-display font-bold text-lg">{meta.name || c.provider}</span>
@@ -227,8 +227,8 @@ function BenefitsTab() {
         <Card>
           <h3 className="font-display font-bold text-[#173B67] mb-2">Extrato</h3>
           <div className="space-y-1.5">
-            {txs.map((t, i) => (
-              <div key={i} className="flex items-center justify-between text-sm">
+            {txs.map((t) => (
+              <div key={t.id || `${t.type}-${t.provider}-${t.total}`} className="flex items-center justify-between text-sm">
                 <span className="capitalize text-[#263238]">{t.type} · {t.provider}</span>
                 <span className="text-[#20B486] font-semibold">+ {brl(t.total)}</span>
               </div>
@@ -245,9 +245,9 @@ function PontoTab() {
   const [loading, setLoading] = useState(false);
   const [enrolled, setEnrolled] = useState(null);
   const [camMode, setCamMode] = useState(null); // 'enroll' | ponto-type
-  const load = () => api.get("/ponto/me").then((r) => setRecords(r.data.records));
-  const loadFace = () => api.get("/ponto/face-status").then((r) => setEnrolled(r.data.enrolled));
-  useEffect(() => { load(); loadFace(); }, []);
+  const load = useCallback(() => api.get("/ponto/me").then((r) => setRecords(r.data.records)), []);
+  const loadFace = useCallback(() => api.get("/ponto/face-status").then((r) => setEnrolled(r.data.enrolled)), []);
+  useEffect(() => { load(); loadFace(); }, [load, loadFace]);
 
   const doEnroll = async (b64) => {
     setCamMode(null);
@@ -344,8 +344,8 @@ function PontoTab() {
         <h3 className="font-display font-bold text-[#173B67] mb-3">Meus registros</h3>
         {records.length === 0 && <p className="text-sm text-[#667085]">Nenhum registro ainda.</p>}
         <div className="space-y-2">
-          {records.map((r, i) => (
-            <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
+          {records.map((r) => (
+            <div key={r.id || r.timestamp} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
               <span className="inline-flex items-center gap-2 font-semibold text-[#173B67] capitalize">
                 <Clock className="h-4 w-4 text-[#2C75B9]" /> {r.type}
                 {r.face_verified && <ShieldCheck className="h-4 w-4 text-[#20B486]" title={`Face ${r.face_confidence || ""}%`} />}
@@ -371,8 +371,8 @@ function HoleriteTab() {
   return (
     <div className="max-w-2xl space-y-3" data-testid="holerite-tab">
       {hols.length === 0 && <p className="text-sm text-[#667085]">Nenhum holerite disponível.</p>}
-      {hols.map((h, i) => (
-        <Card key={i}>
+      {hols.map((h) => (
+        <Card key={h.id}>
           <div className="flex items-center justify-between">
             <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><FileText className="h-5 w-5" /> {h.type === "decimo" ? "13º Salário" : h.type === "ferias" ? "Férias" : "Holerite"} {h.reference}</h3>
             <span className="font-display font-extrabold text-[#20B486]">{brl(h.net)}</span>
@@ -384,8 +384,8 @@ function HoleriteTab() {
           </div>
           {h.items && h.items.length > 0 && (
             <div className="mt-3 border-t border-slate-100 pt-2 space-y-1">
-              {h.items.map((it, k) => (
-                <div key={k} className="flex justify-between text-sm">
+              {h.items.map((it) => (
+                <div key={it.label} className="flex justify-between text-sm">
                   <span className="text-[#263238]">{it.label}</span>
                   <span className={it.type === "desconto" ? "text-[#E9826E]" : "text-[#20B486]"}>
                     {it.type === "desconto" ? "-" : "+"} {brl(it.value)}
@@ -409,8 +409,8 @@ function AtestadoTab() {
   const [image, setImage] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [lastAI, setLastAI] = useState(null);
-  const load = () => api.get("/atestado/me").then((r) => setAts(r.data.atestados));
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => api.get("/atestado/me").then((r) => setAts(r.data.atestados)), []);
+  useEffect(() => { load(); }, [load]);
 
   const pickImage = async (e) => {
     const file = e.target.files?.[0];
@@ -469,8 +469,8 @@ function AtestadoTab() {
         <h3 className="font-display font-bold text-[#173B67] mb-3">Meus atestados</h3>
         {ats.length === 0 && <p className="text-sm text-[#667085]">Nenhum atestado enviado.</p>}
         <div className="space-y-2">
-          {ats.map((a, i) => (
-            <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
+          {ats.map((a) => (
+            <div key={a.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
               <span>{a.start_date || "?"} → {a.end_date || "?"} · {a.reason || (a.ai_analysis?.days ? `${a.ai_analysis.days} dia(s)` : "")}</span>
               <span className="text-xs rounded-full px-2 py-0.5 font-semibold"
                 style={{ backgroundColor: a.status === "abonado" ? "#20B48620" : a.status === "rejeitado" ? "#E9826E20" : "#7257C720",

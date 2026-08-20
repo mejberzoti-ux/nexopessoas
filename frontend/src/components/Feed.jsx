@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { api } from "@/lib/api";
 import { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import { Heart, MessageCircle, Newspaper, Target, Cake, Send } from "lucide-react";
@@ -146,8 +146,8 @@ function PostCard({ post }) {
 
 export default function Feed({ canPost }) {
   const [posts, setPosts] = useState([]);
-  const load = () => api.get("/feed").then((r) => setPosts(r.data.posts));
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => api.get("/feed").then((r) => setPosts(r.data.posts)), []);
+  useEffect(() => { load(); }, [load]);
   return (
     <div className="max-w-2xl" data-testid="feed">
       {canPost && <Composer onPost={(p) => setPosts([{ ...p, like_count: 0, comments: [] }, ...posts])} />}

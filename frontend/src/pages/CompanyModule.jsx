@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useCallback } from "react";
 import { api, listFromCsv, downloadFile } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
@@ -39,8 +39,8 @@ function JobsTab() {
   const [depts, setDepts] = useState([]);
   const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" });
 
-  const load = () => api.get("/jobs").then((r) => setJobs(r.data.jobs));
-  useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)).catch(() => {}); }, []);
+  const load = useCallback(() => api.get("/jobs").then((r) => setJobs(r.data.jobs)), []);
+  useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)).catch(() => {}); }, [load]);
 
   const createJob = async () => {
     if (!form.title.trim()) return toast.error("Informe o título da vaga");
@@ -156,7 +156,7 @@ function JobsTab() {
               )}
               <div className="space-y-4">
                 {suggestions.map((s, i) => (
-                  <div key={i} data-testid={`suggestion-${i}`} className="rounded-xl border border-slate-200 p-4">
+                  <div key={s.candidate_id || s.name} data-testid={`suggestion-${i}`} className="rounded-xl border border-slate-200 p-4">
                     <div className="flex items-center justify-between mb-2">
                       <span className="font-semibold text-[#173B67] flex items-center gap-1.5">
                         {i === 0 && <Star className="h-4 w-4 text-[#20B486] fill-current" />}{s.name}
@@ -174,7 +174,7 @@ function JobsTab() {
                       <details className="mt-2">
                         <summary className="text-xs font-semibold text-[#2C75B9] cursor-pointer">Perguntas para entrevista</summary>
                         <ul className="mt-1 list-disc list-inside text-xs text-[#263238] space-y-0.5">
-                          {s.interview_questions.map((q, qi) => <li key={qi}>{q}</li>)}
+                          {s.interview_questions.map((q) => <li key={q}>{q}</li>)}
                         </ul>
                       </details>
                     )}
@@ -196,13 +196,13 @@ function PoolTab() {
     <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" data-testid="pool-tab">
       {pool.length === 0 && <p className="text-sm text-[#667085]">Nenhum currículo no banco ainda.</p>}
       {pool.map((c, i) => (
-        <Card key={i} data-testid={`pool-candidate-${i}`}>
+        <Card key={c.candidate_id || c.candidate_name} data-testid={`pool-candidate-${i}`}>
           <h3 className="font-display font-bold text-[#173B67]">{c.candidate_name}</h3>
           <p className="text-sm text-[#667085]">{c.headline}</p>
           <p className="mt-1 text-xs text-[#667085]">{c.location} · {c.work_mode}</p>
           <div className="mt-2 flex flex-wrap gap-1.5">
-            {(c.skills || []).slice(0, 6).map((s, si) => (
-              <span key={si} className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{s}</span>
+            {(c.skills || []).slice(0, 6).map((s) => (
+              <span key={s} className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{s}</span>
             ))}
           </div>
         </Card>
@@ -221,10 +221,10 @@ function EmployeesTab() {
   const [recRef, setRecRef] = useState("");
   const [recRows, setRecRows] = useState(null);
   const [recLoading, setRecLoading] = useState(false);
-  const load = () => api.get("/company/employees").then((r) => setEmps(r.data.employees));
-  const loadContracts = () => api.get("/company/contracts").then((r) => setContracts(r.data.contracts));
-  const loadHolerites = () => api.get("/company/holerites").then((r) => setHolerites(r.data.holerites));
-  useEffect(() => { load(); loadContracts(); loadHolerites(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, []);
+  const load = useCallback(() => api.get("/company/employees").then((r) => setEmps(r.data.employees)), []);
+  const loadContracts = useCallback(() => api.get("/company/contracts").then((r) => setContracts(r.data.contracts)), []);
+  const loadHolerites = useCallback(() => api.get("/company/holerites").then((r) => setHolerites(r.data.holerites)), []);
+  useEffect(() => { load(); loadContracts(); loadHolerites(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, [load, loadContracts, loadHolerites]);
 
   const add = async () => {
     if (!form.name || !form.email) return toast.error("Nome e e-mail obrigatórios");
@@ -344,7 +344,7 @@ function EmployeesTab() {
         <div className="grid gap-3">
           <select data-testid="hol-emp" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.employee_id} onChange={(e) => setHolForm({ ...holForm, employee_id: e.target.value })}>
             <option value="">Selecione o funcionário</option>
-            {emps.filter((e) => e.status !== "desligado").map((e2, i) => <option key={i} value={e2.id}>{e2.name}</option>)}
+            {emps.filter((e) => e.status !== "desligado").map((e2) => <option key={e2.id} value={e2.id}>{e2.name}</option>)}
           </select>
           <div className="grid grid-cols-2 gap-3">
             <select data-testid="hol-tipo" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.tipo} onChange={(e) => setHolForm({ ...holForm, tipo: e.target.value })}>
@@ -365,8 +365,8 @@ function EmployeesTab() {
         <h3 className="font-display font-bold text-[#173B67] mb-3">Equipe ({emps.filter((e) => e.status !== "desligado").length} ativos)</h3>
         {emps.length === 0 && <p className="text-sm text-[#667085]">Nenhum funcionário cadastrado.</p>}
         <div className="space-y-2">
-          {emps.map((e2, i) => (
-            <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
+          {emps.map((e2) => (
+            <div key={e2.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
               <div>
                 <p className="font-semibold text-[#173B67] text-sm">{e2.name} <span className="text-xs font-normal text-[#667085]">· {e2.contract_type}</span></p>
                 <p className="text-xs text-[#667085]">{e2.department_name || "sem setor"} · {e2.position || "—"}</p>
@@ -376,10 +376,10 @@ function EmployeesTab() {
                   <span className="text-xs rounded-full bg-[#E9826E]/10 text-[#E9826E] px-2 py-0.5 font-semibold">desligado</span>
                 ) : (
                   <>
-                    <button data-testid={`contract-${i}`} onClick={() => genContract(e2)} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] hover:underline font-semibold">
+                    <button data-testid={`contract-${e2.id}`} onClick={() => genContract(e2)} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] hover:underline font-semibold">
                       <FileText className="h-3.5 w-3.5" /> Contrato
                     </button>
-                    <button data-testid={`terminate-${i}`} onClick={() => terminate(e2.id)} className="text-xs inline-flex items-center gap-1 text-[#E9826E] hover:underline font-semibold">
+                    <button data-testid={`terminate-${e2.id}`} onClick={() => terminate(e2.id)} className="text-xs inline-flex items-center gap-1 text-[#E9826E] hover:underline font-semibold">
                       <UserMinus className="h-3.5 w-3.5" /> Desligar
                     </button>
                   </>
@@ -477,8 +477,8 @@ function EmployeesTab() {
                 </tr>
               </thead>
               <tbody>
-                {recRows.rows.map((r, i) => (
-                  <tr key={i} className="border-b border-slate-100">
+                {recRows.rows.map((r) => (
+                  <tr key={r.employee} className="border-b border-slate-100">
                     <td className="py-2 pr-3 font-medium text-[#173B67]">{r.employee}{!r.matched && <span className="ml-1 text-[#dc2626]">(sem holerite)</span>}</td>
                     {r.matched ? ["inss", "irrf", "fgts", "net"].map((k) => (
                       <td key={k} className="py-2 px-2" style={{ color: r.fields[k].ok ? "#334155" : "#dc2626", fontWeight: r.fields[k].ok ? 400 : 700 }}>
@@ -506,14 +506,14 @@ function DevelopmentTab() {
   const [ev, setEv] = useState({ employee_id: "", competencies: "", evaluator_ids: [], include_self: true });
   const [tr, setTr] = useState({ role: "", steps: "" });
 
-  const load = () => {
+  const load = useCallback(() => {
     api.get("/evaluations/company").then((r) => setCycles(r.data.evaluations));
     api.get("/career-tracks").then((r) => setTracks(r.data.tracks));
-  };
+  }, []);
   useEffect(() => {
     api.get("/company/employees").then((r) => setEmps(r.data.employees.filter((e) => e.status !== "desligado")));
     load();
-  }, []);
+  }, [load]);
 
   const toggleEvaluator = (id) => setEv((s) => ({ ...s, evaluator_ids: s.evaluator_ids.includes(id) ? s.evaluator_ids.filter((x) => x !== id) : [...s.evaluator_ids, id] }));
 
@@ -572,7 +572,7 @@ function DevelopmentTab() {
                   <span key={k} className="rounded bg-slate-100 px-2 py-0.5">{k}: <b>{v ?? "—"}</b></span>
                 ))}
               </div>
-              {c.result?.comments?.map((cm, i) => <p key={i} className="mt-1 text-xs text-[#667085]">"{cm.comment}" — {cm.by} ({cm.relation})</p>)}
+              {c.result?.comments?.map((cm) => <p key={`${cm.by}-${cm.comment}`} className="mt-1 text-xs text-[#667085]">"{cm.comment}" — {cm.by} ({cm.relation})</p>)}
             </div>
           ))}
         </div>
@@ -591,7 +591,7 @@ function DevelopmentTab() {
               <p className="font-semibold text-[#173B67] text-sm mb-2">{t.role}</p>
               <div className="space-y-1.5">
                 {t.steps.map((s, i) => (
-                  <div key={i} className="flex items-start gap-2 text-sm">
+                  <div key={`${t.id}-${s.title}`} className="flex items-start gap-2 text-sm">
                     <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full bg-[#20B486]/10 text-[#20B486] text-xs flex items-center justify-center font-bold">{i + 1}</span>
                     <div><span className="font-semibold text-[#263238]">{s.title}</span>{s.competencies?.length > 0 && <span className="text-xs text-[#667085]"> · {s.competencies.join(", ")}</span>}</div>
                   </div>
@@ -616,22 +616,21 @@ function ManagementTab() {
   const [deptFilter, setDeptFilter] = useState("");
   const [periodFilter, setPeriodFilter] = useState("0");
 
-  const loadAnalytics = () => {
+  const loadAnalytics = useCallback(() => {
     const params = {};
     if (deptFilter) params.department_id = deptFilter;
     if (periodFilter !== "0") params.period_days = periodFilter;
     api.get("/company/analytics", { params }).then((r) => setAnalytics(r.data));
-  };
-  const load = () => {
+  }, [deptFilter, periodFilter]);
+  const load = useCallback(() => {
     api.get("/departments").then((r) => setDepts(r.data.departments));
     api.get("/company/experience-alerts").then((r) => setAlerts(r.data.alerts));
     api.get("/company/birthdays").then((r) => setBirthdays(r.data));
     api.get("/company/vacation-alerts").then((r) => setVacations(r.data.alerts));
     api.get("/company/vacations").then((r) => setVacReqs(r.data.vacations));
-    loadAnalytics();
-  };
-  useEffect(() => { load(); }, []);
-  useEffect(() => { loadAnalytics(); /* refetch on filter change */ }, [deptFilter, periodFilter]);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => { loadAnalytics(); /* refetch on filter change */ }, [loadAnalytics]);
 
   const decideVac = async (id, decision) => {
     try {
@@ -710,7 +709,7 @@ function ManagementTab() {
           {turnData.length === 0 ? <p className="text-sm text-[#667085]">Sem dados ainda.</p> : (
             <ResponsiveContainer width="100%" height={220}>
               <BarChart data={turnData}><XAxis dataKey="name" fontSize={11} /><YAxis fontSize={11} /><Tooltip formatter={(v)=>`${v}%`} />
-                <Bar dataKey="turnover" radius={[4,4,0,0]}>{turnData.map((_, i) => <Cell key={i} fill={DEPT_COLORS[i % DEPT_COLORS.length]} />)}</Bar>
+                <Bar dataKey="turnover" radius={[4,4,0,0]}>{turnData.map((d, i) => <Cell key={d.name} fill={DEPT_COLORS[i % DEPT_COLORS.length]} />)}</Bar>
               </BarChart>
             </ResponsiveContainer>
           )}
@@ -741,8 +740,8 @@ function ManagementTab() {
           <h3 className="font-display font-bold text-[#173B67] mb-2 flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-[#E9826E]" /> Fim de experiência</h3>
           {alerts.length === 0 ? <p className="text-sm text-[#667085]">Nenhum aviso nos próximos 15 dias.</p> : (
             <div className="space-y-1.5">
-              {alerts.map((a, i) => (
-                <div key={i} className="text-sm flex justify-between">
+              {alerts.map((a) => (
+                <div key={a.id || a.name} className="text-sm flex justify-between">
                   <span className="text-[#263238]">{a.name}</span>
                   <span className={`font-semibold ${a.days_left < 0 ? "text-[#E9826E]" : "text-[#7257C7]"}`}>{a.days_left < 0 ? "vencido" : `${a.days_left}d`}</span>
                 </div>
@@ -758,16 +757,16 @@ function ManagementTab() {
           {birthdays.today.length > 0 && (
             <div className="mb-3 rounded-xl bg-[#7257C7]/5 border border-[#7257C7]/20 p-3">
               <p className="text-xs font-semibold text-[#7257C7] mb-1">🎉 Hoje</p>
-              {birthdays.today.map((b, i) => (
-                <p key={i} className="text-sm text-[#263238]">{b.name} <span className="text-[#667085]">· {b.department_name || "sem setor"}</span></p>
+              {birthdays.today.map((b) => (
+                <p key={b.id || b.name} className="text-sm text-[#263238]">{b.name} <span className="text-[#667085]">· {b.department_name || "sem setor"}</span></p>
               ))}
             </div>
           )}
           <p className="text-xs font-semibold text-[#667085] mb-1">Do mês</p>
           {birthdays.month.length === 0 ? <p className="text-sm text-[#667085]">Nenhum aniversariante neste mês.</p> : (
             <div className="space-y-1">
-              {birthdays.month.map((b, i) => (
-                <div key={i} className="text-sm flex justify-between">
+              {birthdays.month.map((b) => (
+                <div key={b.id || `${b.name}-${b.day}`} className="text-sm flex justify-between">
                   <span className="text-[#263238]">{b.name}</span>
                   <span className="text-[#667085]">dia {String(b.day).padStart(2, "0")}</span>
                 </div>
@@ -780,8 +779,8 @@ function ManagementTab() {
           <h3 className="font-display font-bold text-[#173B67] mb-2 flex items-center gap-2"><Plane className="h-5 w-5 text-[#2C75B9]" /> Férias próximas do vencimento</h3>
           {vacations.length === 0 ? <p className="text-sm text-[#667085]">Nenhuma férias próxima do vencimento.</p> : (
             <div className="space-y-1.5">
-              {vacations.map((v, i) => (
-                <div key={i} className="text-sm flex justify-between">
+              {vacations.map((v) => (
+                <div key={v.id || v.name} className="text-sm flex justify-between">
                   <span className="text-[#263238]">{v.name} <span className="text-[#667085]">· {v.department_name || "sem setor"}</span></span>
                   <span className={`font-semibold ${v.days_left < 0 ? "text-[#E9826E]" : v.days_left <= 30 ? "text-[#E9826E]" : "text-[#2C75B9]"}`}>
                     {v.days_left < 0 ? "vencida" : `${v.days_left}d`}
@@ -798,7 +797,7 @@ function ManagementTab() {
         {vacReqs.length === 0 ? <p className="text-sm text-[#667085]">Nenhuma solicitação.</p> : (
           <div className="space-y-2">
             {vacReqs.map((v, i) => (
-              <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
+              <div key={v.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
                 <div className="text-sm">
                   <span className="font-semibold text-[#173B67]">{v.employee_name}</span>
                   <span className="text-[#667085]"> · {v.start_date} → {v.end_date} ({v.days} dias)</span>
@@ -822,8 +821,8 @@ function ManagementTab() {
 
 function AtestadosTab() {
   const [ats, setAts] = useState([]);
-  const load = () => api.get("/company/atestados").then((r) => setAts(r.data.atestados));
-  useEffect(() => { load(); }, []);
+  const load = useCallback(() => api.get("/company/atestados").then((r) => setAts(r.data.atestados)), []);
+  useEffect(() => { load(); }, [load]);
 
   const decide = async (id, decision, hours) => {
     try {
@@ -840,7 +839,7 @@ function AtestadosTab() {
         const ai = a.ai_analysis || {};
         const suggested = ai.suggested_abono_hours || 0;
         return (
-          <Card key={i} data-testid={`company-atestado-${i}`}>
+          <Card key={a.id} data-testid={`company-atestado-${i}`}>
             <div className="flex items-start justify-between gap-4">
               <div className="flex-1">
                 <p className="font-semibold text-[#173B67]">{a.employee_name}</p>
@@ -891,15 +890,15 @@ function BenefitsTab() {
   const [f, setF] = useState({ employee_id: "", provider: "caju", cats: {}, copart: "" });
   const [loading, setLoading] = useState(false);
 
-  const load = () => {
+  const load = useCallback(() => {
     api.get("/benefits/company").then((r) => setCards(r.data.cards));
     api.get("/benefits/orders").then((r) => setOrders(r.data.orders));
-  };
+  }, []);
   useEffect(() => {
     api.get("/benefits/providers").then((r) => setProviders(r.data.providers));
     api.get("/company/employees").then((r) => setEmps(r.data.employees));
     load();
-  }, []);
+  }, [load]);
 
   const selProvider = providers.find((p) => p.id === f.provider);
 
@@ -938,7 +937,7 @@ function BenefitsTab() {
         <div className="grid gap-3">
           <select data-testid="benefit-employee" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={f.employee_id} onChange={(e) => setF({ ...f, employee_id: e.target.value })}>
             <option value="">Selecione o funcionário</option>
-            {emps.map((e2, i) => <option key={i} value={e2.id}>{e2.name}</option>)}
+            {emps.map((e2) => <option key={e2.id} value={e2.id}>{e2.name}</option>)}
           </select>
           <div className="flex flex-wrap gap-2" data-testid="benefit-provider-selector">
             {providers.map((p) => (
@@ -985,10 +984,10 @@ function BenefitsTab() {
         </div>
         {cards.length === 0 && <p className="text-sm text-[#667085]">Nenhum cartão atribuído.</p>}
         <div className="space-y-2">
-          {cards.map((c, i) => {
+          {cards.map((c) => {
             const p = providers.find((x) => x.id === c.provider) || {};
             return (
-              <div key={i} className="rounded-xl border border-slate-200 p-3">
+              <div key={c.id || c.card_number_masked} className="rounded-xl border border-slate-200 p-3">
                 <div className="flex items-center justify-between">
                   <span className="font-semibold text-[#173B67] text-sm">{c.employee_name}</span>
                   <span className="text-xs font-semibold px-2 py-0.5 rounded-full text-white" style={{ backgroundColor: p.color || "#173B67" }}>{p.name || c.provider}</span>

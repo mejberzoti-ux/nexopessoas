@@ -17,7 +17,7 @@ export async function initNativePush() {
           platform: Cap.getPlatform(),
           token: token.value,
         });
-      } catch (e) { /* noop */ }
+      } catch (e) { console.error("native push registration save failed", e); }
     });
     PushNotifications.addListener("registrationError", (e) => console.error("push reg error", e));
     PushNotifications.addListener("pushNotificationReceived", () => {

@@ -3,7 +3,7 @@ import stripe
 
 base = os.environ["INTEGRATION_PROXY_URL"]
 job_id = "baefb69c-22e7-4fad-bd1d-6018b1cb6e96"
-key = "sk-emergent-fA2E31a3a9599558cE"
+key = os.environ["EMERGENT_LLM_KEY"]
 
 req = urllib.request.Request(
     base + "/stripe/sandboxes",

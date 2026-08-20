@@ -64,7 +64,7 @@ export default function Dashboard() {
                 { t: "Vagas para você", d: "Recomendações personalizadas", soon: true },
               ]
           ).map((c, i) => (
-            <div key={i} data-testid={`feature-card-${i}`} className="rounded-2xl bg-white border border-slate-200 p-6 hover:-translate-y-1 transition-transform">
+            <div key={c.t} data-testid={`feature-card-${i}`} className="rounded-2xl bg-white border border-slate-200 p-6 hover:-translate-y-1 transition-transform">
               <div className="flex items-center gap-2 text-[#7257C7]">
                 <Sparkles className="h-4 w-4" />
                 {c.soon && <span className="text-xs font-medium">em breve</span>}

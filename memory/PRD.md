@@ -41,6 +41,15 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Feed estilo Instagram (notícia/meta/aniversário) com curtidas e comentários, por empresa.
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
+### 2026-06 — Relatório de Qualidade de Código (P0) resolvido
+- **React hooks (exhaustive-deps)**: funções `load`/`loadX`/`loadAnalytics`/`loadFace`/`loadContracts`/`loadHolerites` envolvidas em `useCallback` e adicionadas aos arrays de dependência dos `useEffect` em `CompanyModule`, `EmployeeModule`, `CandidateModule`, `Feed`. `ManagementTab`: `loadAnalytics` (deps `[deptFilter, periodFilter]`) separado de `load` (deps `[]`) em dois efeitos → sem re-fetch desnecessário. Compilação webpack limpa (0 warnings).
+- **Keys de lista**: substituídos todos os `key={index}` por IDs/campos estáveis (`item.id`, e-mail, título, valor string) em CompanyModule, EmployeeModule, CandidateModule, Landing, Pricing, Dashboard. Grep confirma 0 `key={i}` remanescentes.
+- **Python vars não inicializadas (server.py)**: `suggestions`/`check`/`data,content_type` inicializados antes do `try`; `sum(r[...] for r in rows)` renomeado para `row` (evita sombreamento). Eram falsos-positivos de fluxo, mas agora satisfazem o analisador. `company_analytics` verificado por curl (open_jobs=4).
+- **Bug corrigido no processo**: `data-testid={`contract-${i}`}`/`terminate-${i}` usavam `i` removido do `.map` → trocado para `e2.id`.
+- **`eval()`**: mantido como falso-positivo (nome `create_eval`), não alterado.
+- Verificado: compile limpo, smoke test (login empresa demo + abas Vagas/Funcionários renderizam), curl analytics OK.
+- PENDENTE (P1): refatoração de complexidade (funções grandes em server.py: `build_recibo_pdf`, `reconcile_payroll`; componentes React grandes) — adiada por risco de regressão em folha/PDF já testados.
+
 ## Backlog priorizado
 ### 2026-06 — Importação de currículo + LinkedIn + regra de salário + preferências/push do ponto + ícone adaptativo
 - **Importação de currículo (PDF) com IA + revisão**: `POST /resume/import-pdf` (base64, valida assinatura %PDF, ≤5MB, rate-limit 10/h) extrai texto (pypdf) e estrutura via `ai_json` (Claude). Retorna `extractedData` + `needsReview`; UI (`CandidateModule` card "Preencher automaticamente") pré-preenche o formulário para o candidato revisar e salvar. `POST /resume/import/{id}/confirm`, `DELETE /resume/import/{id}` (LGPD), coleção `resume_imports` (auditoria). LinkedIn PDF export reusa o mesmo fluxo (source=linkedin_pdf).

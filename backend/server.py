@@ -793,6 +793,7 @@ async def ai_suggest(job_id: str, user: dict = Depends(require_role("company", "
               "'adherence' (0-100). Cada item: {\"candidate_id\": str, \"name\": str, \"adherence\": int, "
               "\"summary\": str (1 frase), \"matched\": [str], \"missing\": [str], \"strengths\": [str], "
               "\"attention\": [str], \"interview_questions\": [str]}. Máximo de 3 itens em cada lista interna.")
+    suggestions: list = []
     try:
         data = await ai_json(system, prompt)
         suggestions = data.get("suggestions", data if isinstance(data, list) else [])
@@ -878,6 +879,7 @@ async def face_status(user: dict = Depends(require_role("employee"))):
 @api_router.post("/ponto/enroll-face")
 async def enroll_face(data: FaceEnrollInput, user: dict = Depends(require_role("employee"))):
     # Validate a real face is present (with liveness) before enrolling
+    check: dict = {}
     try:
         check = await ai_vision_json(
             "Você valida fotos de rosto para cadastro biométrico de ponto. Responda só JSON.",
@@ -1109,7 +1111,7 @@ async def company_analytics(user: dict = Depends(require_role("company", "admin"
     total_head = total_active + total_term
     return {"departments": rows,
             "totals": {"active_employees": total_active, "terminations": total_term,
-                       "open_jobs": sum(r["open_jobs"] for r in rows),
+                       "open_jobs": sum(row["open_jobs"] for row in rows),
                        "turnover_rate": round((total_term / total_head) * 100, 1) if total_head else 0.0},
             "top_hiring": top_hiring, "top_firing": top_firing}
 
@@ -1917,6 +1919,8 @@ async def decide_atestado(atestado_id: str, data: AtestadoDecision, user: dict =
 # ================= FILE DOWNLOAD =================
 @api_router.get("/files/{path:path}")
 async def download_file(path: str, user: dict = Depends(get_current_user)):
+    data: bytes = b""
+    content_type: str = "application/octet-stream"
     try:
         data, content_type = get_object(path)
     except Exception:

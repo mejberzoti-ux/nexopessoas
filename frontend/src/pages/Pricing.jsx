@@ -177,8 +177,8 @@ export default function Pricing() {
               </button>
 
               <ul className="mt-7 space-y-3">
-                {plan.features.map((f, i) => (
-                  <li key={i} className="flex items-start gap-2 text-sm text-[#263238]">
+                {plan.features.map((f) => (
+                  <li key={f} className="flex items-start gap-2 text-sm text-[#263238]">
                     <Check className="h-4 w-4 text-[#20B486] mt-0.5 shrink-0" />
                     <span>{f}</span>
                   </li>

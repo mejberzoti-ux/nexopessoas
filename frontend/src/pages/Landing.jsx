@@ -89,8 +89,8 @@ const ScreenDashboard = () => (
     <div className="mt-2 rounded-xl bg-white border border-slate-200 p-3">
       <p className="text-[10px] text-[#667085] mb-2">Custo por departamento</p>
       <div className="flex items-end gap-1.5 h-20">
-        {bars.map((h, i) => (
-          <div key={i} className="flex-1 rounded-t-md" style={{ height: `${h}%`, background: i % 2 ? BLUE : GREEN }} />
+        {bars.map((h) => (
+          <div key={h} className="flex-1 rounded-t-md" style={{ height: `${h}%`, background: h % 2 ? BLUE : GREEN }} />
         ))}
       </div>
     </div>
