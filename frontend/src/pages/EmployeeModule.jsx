@@ -4,15 +4,142 @@ import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShel
 import Feed from "@/components/Feed";
 import CameraCapture from "@/components/CameraCapture";
 import { toast } from "sonner";
-import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2, ScanFace, Sparkles, ShieldCheck, CreditCard } from "lucide-react";
+import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2, ScanFace, Sparkles, ShieldCheck, CreditCard, Plane, Star, Target, Send } from "lucide-react";
 
 const TABS = [
   { id: "ponto", label: "Ponto" },
   { id: "holerite", label: "Holerite" },
   { id: "benefits", label: "Benefícios" },
+  { id: "ferias", label: "Férias" },
+  { id: "dev", label: "Desenvolvimento" },
   { id: "atestado", label: "Atestado" },
   { id: "feed", label: "Feed" },
 ];
+
+function FeriasTab() {
+  const [vacs, setVacs] = useState([]);
+  const [f, setF] = useState({ start_date: "", end_date: "", days: "" });
+  const load = () => api.get("/vacation/me").then((r) => setVacs(r.data.vacations));
+  useEffect(() => { load(); }, []);
+  const submit = async () => {
+    if (!f.start_date || !f.end_date) return toast.error("Informe as datas");
+    try {
+      await api.post("/vacation/request", { start_date: f.start_date, end_date: f.end_date, days: parseInt(f.days || 0) });
+      toast.success("Solicitação de férias enviada ao RH");
+      setF({ start_date: "", end_date: "", days: "" });
+      load();
+    } catch (e) { toast.error("Erro ao solicitar"); }
+  };
+  return (
+    <div className="max-w-2xl grid gap-5" data-testid="ferias-tab">
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Plane className="h-5 w-5" /> Solicitar férias</h3>
+        <div className="grid grid-cols-3 gap-3">
+          <div><label className="text-xs text-[#667085]">Início</label><Input data-testid="vac-start" type="date" value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value })} /></div>
+          <div><label className="text-xs text-[#667085]">Fim</label><Input data-testid="vac-end" type="date" value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} /></div>
+          <div><label className="text-xs text-[#667085]">Dias</label><Input data-testid="vac-days" type="number" value={f.days} onChange={(e) => setF({ ...f, days: e.target.value })} /></div>
+        </div>
+        <div className="mt-3"><Btn data-testid="vac-submit" onClick={submit} variant="accent">Solicitar</Btn></div>
+      </Card>
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3">Minhas solicitações</h3>
+        {vacs.length === 0 && <p className="text-sm text-[#667085]">Nenhuma solicitação.</p>}
+        <div className="space-y-2">
+          {vacs.map((v, i) => (
+            <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
+              <span>{v.start_date} → {v.end_date} ({v.days} dias)</span>
+              <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: v.status === "aprovado" ? "#20B48620" : v.status === "rejeitado" ? "#E9826E20" : "#7257C720", color: v.status === "aprovado" ? "#20B486" : v.status === "rejeitado" ? "#E9826E" : "#7257C7" }}>{v.status}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function EmpDevTab() {
+  const [evals, setEvals] = useState([]);
+  const [tracks, setTracks] = useState([]);
+  const [myRole, setMyRole] = useState("");
+  const [active, setActive] = useState(null);
+  const [scores, setScores] = useState({});
+  const [comment, setComment] = useState("");
+  const load = () => {
+    api.get("/evaluations/me").then((r) => setEvals(r.data.evaluations));
+    api.get("/career-tracks").then((r) => { setTracks(r.data.tracks); setMyRole(r.data.my_role || ""); });
+  };
+  useEffect(() => { load(); }, []);
+
+  const submit = async () => {
+    try {
+      await api.post(`/evaluations/${active.id}/submit`, { scores, comment });
+      toast.success("Avaliação enviada");
+      setActive(null); setScores({}); setComment("");
+      load();
+    } catch (e) { toast.error("Erro ao enviar"); }
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2" data-testid="emp-dev-tab">
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Star className="h-5 w-5 text-[#7257C7]" /> Avaliações 360</h3>
+        {evals.length === 0 && <p className="text-sm text-[#667085]">Nenhuma avaliação para você.</p>}
+        {!active && (
+          <div className="space-y-2">
+            {evals.map((c) => (
+              <div key={c.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
+                <span>{c.relation === "auto" ? "Autoavaliação" : `Avaliar ${c.employee_name}`}</span>
+                {c.status === "concluido" ? <span className="text-xs text-[#20B486] font-semibold">concluída</span> :
+                  <Btn data-testid={`eval-open-${c.id}`} onClick={() => { setActive(c); setScores({}); }} variant="purple" className="!py-1.5">Responder</Btn>}
+              </div>
+            ))}
+          </div>
+        )}
+        {active && (
+          <div className="space-y-3" data-testid="eval-form">
+            <p className="text-sm font-semibold text-[#173B67]">{active.relation === "auto" ? "Autoavaliação" : active.employee_name}</p>
+            {active.competencies.map((c) => (
+              <div key={c}>
+                <div className="flex justify-between text-sm"><span>{c}</span><span className="text-[#667085]">{scores[c] || 0}/5</span></div>
+                <div className="flex gap-1 mt-1">
+                  {[1, 2, 3, 4, 5].map((n) => (
+                    <button key={n} data-testid={`score-${c}-${n}`} onClick={() => setScores({ ...scores, [c]: n })}
+                      className={`h-8 w-8 rounded-lg text-sm font-semibold ${scores[c] >= n ? "bg-[#7257C7] text-white" : "bg-slate-100 text-[#667085]"}`}>{n}</button>
+                  ))}
+                </div>
+              </div>
+            ))}
+            <Textarea rows={2} placeholder="Comentário" value={comment} onChange={(e) => setComment(e.target.value)} />
+            <div className="flex gap-2">
+              <Btn data-testid="eval-submit" onClick={submit} variant="accent"><Send className="h-4 w-4" /> Enviar</Btn>
+              <Btn onClick={() => setActive(null)} variant="ghost">Cancelar</Btn>
+            </div>
+          </div>
+        )}
+      </Card>
+
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Target className="h-5 w-5 text-[#20B486]" /> Trilha de Carreira</h3>
+        {tracks.length === 0 && <p className="text-sm text-[#667085]">Nenhuma trilha definida ainda.</p>}
+        <div className="space-y-3">
+          {tracks.map((t) => (
+            <div key={t.id} className={`rounded-xl border p-3 ${myRole && t.role.toLowerCase() === myRole.toLowerCase() ? "border-[#20B486] bg-[#20B486]/5" : "border-slate-200"}`}>
+              <p className="font-semibold text-[#173B67] text-sm mb-2">{t.role} {myRole && t.role.toLowerCase() === myRole.toLowerCase() && <span className="text-xs text-[#20B486]">· seu cargo</span>}</p>
+              <div className="space-y-1.5">
+                {t.steps.map((s, i) => (
+                  <div key={i} className="flex items-start gap-2 text-sm">
+                    <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full bg-[#2C75B9]/10 text-[#2C75B9] text-xs flex items-center justify-center font-bold">{i + 1}</span>
+                    <div><span className="font-semibold text-[#263238]">{s.title}</span>{s.competencies?.length > 0 && <span className="text-xs text-[#667085]"> · {s.competencies.join(", ")}</span>}{s.description && <p className="text-xs text-[#667085]">{s.description}</p>}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
 
 function BenefitsTab() {
   const [cards, setCards] = useState([]);
@@ -305,6 +432,8 @@ export default function EmployeeModule() {
       {tab === "ponto" && <PontoTab />}
       {tab === "holerite" && <HoleriteTab />}
       {tab === "benefits" && <BenefitsTab />}
+      {tab === "ferias" && <FeriasTab />}
+      {tab === "dev" && <EmpDevTab />}
       {tab === "atestado" && <AtestadoTab />}
       {tab === "feed" && <Feed canPost={false} />}
     </ModuleShell>

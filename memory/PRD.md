@@ -42,6 +42,12 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
 ## Backlog priorizado
+### 2026-06 — Férias, Avaliação 360, Trilha de Carreira, Export CSV
+- Férias: funcionário solicita; empresa aprova/rejeita; alerta de vencimento passa a ignorar quem tem férias aprovadas no último ano (sem falso positivo). Validado (alerta 1→0 após aprovação).
+- Avaliação 360: empresa cria ciclo (avaliado + competências + avaliadores + autoavaliação); avaliadores respondem notas 1-5 + comentário; empresa vê médias por competência e progresso. Validado (Comunicação 4.0 / Técnico 5.0).
+- Trilha de carreira: empresa define etapas por cargo (competências/descrição); funcionário vê a trilha do seu cargo destacada. Validado (my_role).
+- Export CSV do dashboard de DP respeitando filtros de setor/período (GET /company/analytics/export). Validado (HTTP 200 text/csv).
+- Novas abas: Empresa→Desenvolvimento; Funcionário→Férias e Desenvolvimento.
 ### 2026-06 — Filtros DP + Aniversariantes + Férias
 - Dashboard de Gestão RH/DP com filtros por setor e por período (30/90/180/365 dias); analytics reprocessa com os filtros.
 - Aniversariantes do mês e destaque dos do dia (GET /company/birthdays); campo aniversário no cadastro do funcionário.

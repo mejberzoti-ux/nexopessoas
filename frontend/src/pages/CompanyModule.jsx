@@ -12,6 +12,7 @@ const TABS = [
   { id: "pool", label: "Banco de Talentos" },
   { id: "employees", label: "Funcionários" },
   { id: "gestao", label: "Gestão RH/DP" },
+  { id: "dev", label: "Desenvolvimento" },
   { id: "benefits", label: "Benefícios" },
   { id: "atestados", label: "Atestados" },
   { id: "feed", label: "Feed" },
@@ -298,12 +299,119 @@ function EmployeesTab() {
 
 const DEPT_COLORS = ["#173B67", "#2C75B9", "#20B486", "#7257C7", "#E9826E", "#667085"];
 
+function DevelopmentTab() {
+  const [emps, setEmps] = useState([]);
+  const [cycles, setCycles] = useState([]);
+  const [tracks, setTracks] = useState([]);
+  const [ev, setEv] = useState({ employee_id: "", competencies: "", evaluator_ids: [], include_self: true });
+  const [tr, setTr] = useState({ role: "", steps: "" });
+
+  const load = () => {
+    api.get("/evaluations/company").then((r) => setCycles(r.data.evaluations));
+    api.get("/career-tracks").then((r) => setTracks(r.data.tracks));
+  };
+  useEffect(() => {
+    api.get("/company/employees").then((r) => setEmps(r.data.employees.filter((e) => e.status !== "desligado")));
+    load();
+  }, []);
+
+  const toggleEvaluator = (id) => setEv((s) => ({ ...s, evaluator_ids: s.evaluator_ids.includes(id) ? s.evaluator_ids.filter((x) => x !== id) : [...s.evaluator_ids, id] }));
+
+  const createEval = async () => {
+    if (!ev.employee_id || !ev.competencies.trim()) return toast.error("Selecione o avaliado e as competências");
+    try {
+      await api.post("/evaluations", { employee_id: ev.employee_id, competencies: listFromCsv(ev.competencies),
+        evaluator_ids: ev.evaluator_ids, include_self: ev.include_self });
+      toast.success("Ciclo de avaliação 360 criado");
+      setEv({ employee_id: "", competencies: "", evaluator_ids: [], include_self: true });
+      load();
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro"); }
+  };
+
+  const createTrack = async () => {
+    if (!tr.role.trim() || !tr.steps.trim()) return toast.error("Informe cargo e etapas");
+    const steps = tr.steps.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => {
+      const [title, comps, desc] = l.split("::").map((x) => (x || "").trim());
+      return { title: title || l, competencies: comps ? listFromCsv(comps) : [], description: desc || "" };
+    });
+    try {
+      await api.post("/career-tracks", { role: tr.role, steps });
+      toast.success("Trilha de carreira criada");
+      setTr({ role: "", steps: "" });
+      load();
+    } catch (e) { toast.error("Erro"); }
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2" data-testid="development-tab">
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Star className="h-5 w-5 text-[#7257C7]" /> Nova Avaliação 360</h3>
+        <div className="grid gap-3">
+          <select data-testid="eval-employee" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={ev.employee_id} onChange={(e) => setEv({ ...ev, employee_id: e.target.value })}>
+            <option value="">Colaborador avaliado</option>
+            {emps.map((e2) => <option key={e2.id} value={e2.id}>{e2.name}</option>)}
+          </select>
+          <Input data-testid="eval-competencies" placeholder="Competências (vírgula): Comunicação, Liderança, Técnico" value={ev.competencies} onChange={(e) => setEv({ ...ev, competencies: e.target.value })} />
+          <div>
+            <p className="text-xs text-[#667085] mb-1">Avaliadores (pares/gestor)</p>
+            <div className="flex flex-wrap gap-1.5 max-h-28 overflow-auto">
+              {emps.map((e2) => (
+                <button key={e2.id} onClick={() => toggleEvaluator(e2.id)} className={`rounded-full px-2.5 py-1 text-xs border ${ev.evaluator_ids.includes(e2.id) ? "bg-[#7257C7] text-white border-transparent" : "border-slate-200 text-[#667085]"}`}>{e2.name}</button>
+              ))}
+            </div>
+          </div>
+          <label className="text-sm text-[#263238] flex items-center gap-2"><input type="checkbox" checked={ev.include_self} onChange={(e) => setEv({ ...ev, include_self: e.target.checked })} /> Incluir autoavaliação</label>
+          <Btn data-testid="eval-create" onClick={createEval} variant="purple">Criar ciclo</Btn>
+        </div>
+        <div className="mt-4 space-y-3">
+          {cycles.map((c) => (
+            <div key={c.id} className="rounded-xl border border-slate-200 p-3">
+              <div className="flex justify-between"><span className="font-semibold text-[#173B67] text-sm">{c.employee_name}</span><span className="text-xs text-[#667085]">{c.result?.progress}</span></div>
+              <div className="mt-1 flex flex-wrap gap-2 text-xs">
+                {Object.entries(c.result?.averages || {}).map(([k, v]) => (
+                  <span key={k} className="rounded bg-slate-100 px-2 py-0.5">{k}: <b>{v ?? "—"}</b></span>
+                ))}
+              </div>
+              {c.result?.comments?.map((cm, i) => <p key={i} className="mt-1 text-xs text-[#667085]">"{cm.comment}" — {cm.by} ({cm.relation})</p>)}
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Target className="h-5 w-5 text-[#20B486]" /> Trilha de Carreira</h3>
+        <div className="grid gap-3">
+          <Input data-testid="track-role" placeholder="Cargo (ex: Desenvolvedor)" value={tr.role} onChange={(e) => setTr({ ...tr, role: e.target.value })} />
+          <Textarea data-testid="track-steps" rows={4} placeholder={"Uma etapa por linha:\nJúnior :: Git, Lógica :: Fundamentos\nPleno :: APIs, Testes :: Autonomia\nSênior :: Arquitetura, Mentoria :: Liderança técnica"} value={tr.steps} onChange={(e) => setTr({ ...tr, steps: e.target.value })} />
+          <Btn data-testid="track-create" onClick={createTrack} variant="accent">Criar trilha</Btn>
+        </div>
+        <div className="mt-4 space-y-3">
+          {tracks.map((t) => (
+            <div key={t.id} className="rounded-xl border border-slate-200 p-3">
+              <p className="font-semibold text-[#173B67] text-sm mb-2">{t.role}</p>
+              <div className="space-y-1.5">
+                {t.steps.map((s, i) => (
+                  <div key={i} className="flex items-start gap-2 text-sm">
+                    <span className="mt-0.5 h-5 w-5 shrink-0 rounded-full bg-[#20B486]/10 text-[#20B486] text-xs flex items-center justify-center font-bold">{i + 1}</span>
+                    <div><span className="font-semibold text-[#263238]">{s.title}</span>{s.competencies?.length > 0 && <span className="text-xs text-[#667085]"> · {s.competencies.join(", ")}</span>}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
 function ManagementTab() {
   const [depts, setDepts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [alerts, setAlerts] = useState([]);
   const [birthdays, setBirthdays] = useState({ today: [], month: [] });
   const [vacations, setVacations] = useState([]);
+  const [vacReqs, setVacReqs] = useState([]);
   const [form, setForm] = useState({ name: "", vacancy_budget: "" });
   const [deptFilter, setDeptFilter] = useState("");
   const [periodFilter, setPeriodFilter] = useState("0");
@@ -319,10 +427,32 @@ function ManagementTab() {
     api.get("/company/experience-alerts").then((r) => setAlerts(r.data.alerts));
     api.get("/company/birthdays").then((r) => setBirthdays(r.data));
     api.get("/company/vacation-alerts").then((r) => setVacations(r.data.alerts));
+    api.get("/company/vacations").then((r) => setVacReqs(r.data.vacations));
     loadAnalytics();
   };
   useEffect(() => { load(); }, []);
   useEffect(() => { loadAnalytics(); /* refetch on filter change */ }, [deptFilter, periodFilter]);
+
+  const decideVac = async (id, decision) => {
+    try {
+      await api.post(`/company/vacation/${id}/decision`, { decision });
+      toast.success(`Férias ${decision}`);
+      api.get("/company/vacations").then((r) => setVacReqs(r.data.vacations));
+      api.get("/company/vacation-alerts").then((r) => setVacations(r.data.alerts));
+    } catch (e) { toast.error("Erro"); }
+  };
+
+  const exportCsv = async () => {
+    const params = { responseType: "blob", params: {} };
+    if (deptFilter) params.params.department_id = deptFilter;
+    if (periodFilter !== "0") params.params.period_days = periodFilter;
+    const res = await api.get("/company/analytics/export", params);
+    const url = URL.createObjectURL(new Blob([res.data]));
+    const a = document.createElement("a");
+    a.href = url; a.download = "nexo_dp_relatorio.csv"; a.click();
+    URL.revokeObjectURL(url);
+    toast.success("Relatório exportado (CSV)");
+  };
 
   const addDept = async () => {
     if (!form.name) return toast.error("Nome do setor obrigatório");
@@ -353,6 +483,7 @@ function ManagementTab() {
           <option value="180">Últimos 180 dias</option>
           <option value="365">Últimos 12 meses</option>
         </select>
+        <Btn data-testid="export-csv" onClick={exportCsv} variant="ghost" className="ml-auto"><FileText className="h-4 w-4" /> Exportar CSV</Btn>
       </div>
 
       <div className="grid gap-4 md:grid-cols-4">
@@ -460,6 +591,30 @@ function ManagementTab() {
           )}
         </Card>
       </div>
+
+      <Card data-testid="vacation-requests-card">
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Plane className="h-5 w-5 text-[#20B486]" /> Solicitações de férias</h3>
+        {vacReqs.length === 0 ? <p className="text-sm text-[#667085]">Nenhuma solicitação.</p> : (
+          <div className="space-y-2">
+            {vacReqs.map((v, i) => (
+              <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
+                <div className="text-sm">
+                  <span className="font-semibold text-[#173B67]">{v.employee_name}</span>
+                  <span className="text-[#667085]"> · {v.start_date} → {v.end_date} ({v.days} dias)</span>
+                </div>
+                {v.status === "pendente" ? (
+                  <div className="flex gap-2">
+                    <button data-testid={`vac-approve-${i}`} onClick={() => decideVac(v.id, "aprovado")} className="text-xs inline-flex items-center gap-1 text-[#20B486] font-semibold hover:underline"><Check className="h-3.5 w-3.5" /> Aprovar</button>
+                    <button data-testid={`vac-reject-${i}`} onClick={() => decideVac(v.id, "rejeitado")} className="text-xs inline-flex items-center gap-1 text-[#E9826E] font-semibold hover:underline"><X className="h-3.5 w-3.5" /> Rejeitar</button>
+                  </div>
+                ) : (
+                  <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: v.status === "aprovado" ? "#20B48620" : "#E9826E20", color: v.status === "aprovado" ? "#20B486" : "#E9826E" }}>{v.status}</span>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </Card>
     </div>
   );
 }
@@ -667,6 +822,7 @@ export default function CompanyModule() {
       {tab === "pool" && <PoolTab />}
       {tab === "employees" && <EmployeesTab />}
       {tab === "gestao" && <ManagementTab />}
+      {tab === "dev" && <DevelopmentTab />}
       {tab === "benefits" && <BenefitsTab />}
       {tab === "atestados" && <AtestadosTab />}
       {tab === "feed" && <Feed canPost={true} />}

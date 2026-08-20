@@ -866,6 +866,10 @@ async def vacation_alerts(user: dict = Depends(require_role("company"))):
         deadline = hired + timedelta(days=730)
         days_left = (deadline.date() - now.date()).days
         if days_left <= 90:  # aproximando do vencimento (ou vencido)
+            recent = await db.vacations.find_one({"employee_id": str(e["_id"]), "status": "aprovado",
+                "created_at": {"$gte": (now - timedelta(days=365)).isoformat()}})
+            if recent:
+                continue  # já tirou férias no período -> sem alerta
             alerts.append({"name": e.get("name"), "department_name": e.get("department_name", ""),
                            "deadline": deadline.date().isoformat(), "days_left": days_left})
     alerts.sort(key=lambda x: x["days_left"])
@@ -936,6 +940,182 @@ async def company_analytics(user: dict = Depends(require_role("company", "admin"
                        "open_jobs": sum(r["open_jobs"] for r in rows),
                        "turnover_rate": round((total_term / total_head) * 100, 1) if total_head else 0.0},
             "top_hiring": top_hiring, "top_firing": top_firing}
+
+
+# ================= FÉRIAS =================
+class VacationRequest(BaseModel):
+    start_date: str
+    end_date: str
+    days: int = 0
+
+
+@api_router.post("/vacation/request")
+async def request_vacation(data: VacationRequest, user: dict = Depends(require_role("employee"))):
+    doc = {"id": str(uuid.uuid4()), "employee_id": user["id"], "employee_name": user["name"],
+           "company_id": user.get("company_id"), "start_date": data.start_date, "end_date": data.end_date,
+           "days": data.days, "status": "pendente", "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.vacations.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return {"message": "Solicitação de férias enviada", "vacation": doc}
+
+
+@api_router.get("/vacation/me")
+async def my_vacations(user: dict = Depends(require_role("employee"))):
+    recs = await db.vacations.find({"employee_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return {"vacations": recs}
+
+
+@api_router.get("/company/vacations")
+async def company_vacations(user: dict = Depends(require_role("company"))):
+    recs = await db.vacations.find({"company_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(300)
+    return {"vacations": recs}
+
+
+class VacationDecision(BaseModel):
+    decision: str  # aprovado | rejeitado
+
+
+@api_router.post("/company/vacation/{vac_id}/decision")
+async def decide_vacation(vac_id: str, data: VacationDecision, user: dict = Depends(require_role("company"))):
+    vac = await db.vacations.find_one({"id": vac_id, "company_id": user["id"]})
+    if not vac:
+        raise HTTPException(404, "Solicitação não encontrada")
+    status = "aprovado" if data.decision == "aprovado" else "rejeitado"
+    await db.vacations.update_one({"id": vac_id}, {"$set": {"status": status,
+        "decided_at": datetime.now(timezone.utc).isoformat()}})
+    return {"message": f"Férias {status}", "status": status}
+
+
+# ================= AVALIAÇÃO 360 =================
+class EvalCycleInput(BaseModel):
+    employee_id: str
+    title: str = "Avaliação 360"
+    competencies: List[str]
+    evaluator_ids: List[str] = []
+    include_self: bool = True
+
+
+@api_router.post("/evaluations")
+async def create_eval(data: EvalCycleInput, user: dict = Depends(require_role("company"))):
+    evaluated = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
+    if not evaluated:
+        raise HTTPException(404, "Funcionário avaliado não encontrado")
+    participants = []
+    for eid in data.evaluator_ids:
+        ev = await db.users.find_one({"_id": ObjectId(eid), "company_id": user["id"]})
+        if ev:
+            rel = "auto" if eid == data.employee_id else "par"
+            participants.append({"evaluator_id": eid, "evaluator_name": ev.get("name"),
+                                 "relation": rel, "status": "pendente", "scores": {}, "comment": ""})
+    if data.include_self and not any(p["evaluator_id"] == data.employee_id for p in participants):
+        participants.append({"evaluator_id": data.employee_id, "evaluator_name": evaluated.get("name"),
+                             "relation": "auto", "status": "pendente", "scores": {}, "comment": ""})
+    doc = {"id": str(uuid.uuid4()), "company_id": user["id"], "employee_id": data.employee_id,
+           "employee_name": evaluated.get("name"), "title": data.title, "competencies": data.competencies,
+           "participants": participants, "status": "aberto", "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.evaluations.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return {"message": "Ciclo de avaliação criado", "evaluation": doc}
+
+
+def eval_aggregate(cycle: dict) -> dict:
+    comps = cycle.get("competencies", [])
+    done = [p for p in cycle.get("participants", []) if p.get("status") == "concluido"]
+    averages = {}
+    for c in comps:
+        vals = [p["scores"].get(c) for p in done if isinstance(p.get("scores", {}).get(c), (int, float))]
+        averages[c] = round(sum(vals) / len(vals), 2) if vals else None
+    comments = [{"by": p["evaluator_name"], "relation": p["relation"], "comment": p["comment"]}
+                for p in done if p.get("comment")]
+    return {"averages": averages, "comments": comments,
+            "progress": f"{len(done)}/{len(cycle.get('participants', []))}"}
+
+
+@api_router.get("/evaluations/company")
+async def evals_company(user: dict = Depends(require_role("company"))):
+    cycles = await db.evaluations.find({"company_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    for c in cycles:
+        c["result"] = eval_aggregate(c)
+    return {"evaluations": cycles}
+
+
+@api_router.get("/evaluations/me")
+async def evals_me(user: dict = Depends(require_role("employee"))):
+    cycles = await db.evaluations.find({"participants.evaluator_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    out = []
+    for c in cycles:
+        mine = next((p for p in c["participants"] if p["evaluator_id"] == user["id"]), None)
+        out.append({"id": c["id"], "title": c["title"], "employee_name": c["employee_name"],
+                    "competencies": c["competencies"], "relation": mine["relation"] if mine else "par",
+                    "status": mine["status"] if mine else "pendente"})
+    return {"evaluations": out}
+
+
+class EvalSubmit(BaseModel):
+    scores: dict
+    comment: str = ""
+
+
+@api_router.post("/evaluations/{cid}/submit")
+async def submit_eval(cid: str, data: EvalSubmit, user: dict = Depends(require_role("employee"))):
+    cycle = await db.evaluations.find_one({"id": cid})
+    if not cycle or not any(p["evaluator_id"] == user["id"] for p in cycle["participants"]):
+        raise HTTPException(404, "Avaliação não encontrada para você")
+    scores = {k: float(v) for k, v in data.scores.items() if str(v) != ""}
+    await db.evaluations.update_one({"id": cid, "participants.evaluator_id": user["id"]},
+        {"$set": {"participants.$.scores": scores, "participants.$.comment": data.comment,
+                  "participants.$.status": "concluido"}})
+    return {"message": "Avaliação enviada"}
+
+
+# ================= TRILHA DE CARREIRA =================
+class CareerStep(BaseModel):
+    title: str
+    competencies: List[str] = []
+    description: str = ""
+
+
+class CareerTrackInput(BaseModel):
+    role: str
+    steps: List[CareerStep]
+
+
+@api_router.post("/career-tracks")
+async def create_track(data: CareerTrackInput, user: dict = Depends(require_role("company"))):
+    doc = {"id": str(uuid.uuid4()), "company_id": user["id"], "role": data.role,
+           "steps": [s.model_dump() for s in data.steps], "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.career_tracks.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return {"message": "Trilha criada", "track": doc}
+
+
+@api_router.get("/career-tracks")
+async def list_tracks(user: dict = Depends(get_current_user)):
+    cid = company_id_of(user)
+    if not cid:
+        return {"tracks": [], "my_role": None}
+    tracks = await db.career_tracks.find({"company_id": cid}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    my_role = None
+    if user["role"] == "employee":
+        u = await db.users.find_one({"_id": ObjectId(user["id"])})
+        my_role = (u or {}).get("position", "")
+    return {"tracks": tracks, "my_role": my_role}
+
+
+# ================= EXPORT CSV =================
+@api_router.get("/company/analytics/export")
+async def export_analytics(user: dict = Depends(require_role("company")),
+                           department_id: Optional[str] = None, period_days: Optional[int] = None):
+    data = await company_analytics(user, department_id, period_days)
+    lines = ["Setor;Budget;Budget Usado;Vagas Abertas;Colaboradores Ativos;Contratacoes;Desligamentos;Turnover(%)"]
+    for r in data["departments"]:
+        lines.append(f"{r['name']};{r['budget']};{r['budget_used']};{r['open_jobs']};"
+                     f"{r['active_employees']};{r['hires']};{r['terminations']};{r['turnover_rate']}")
+    t = data["totals"]
+    lines.append(f"TOTAL;;;{t['open_jobs']};{t['active_employees']};;{t['terminations']};{t['turnover_rate']}")
+    csv = "\ufeff" + "\n".join(lines)
+    return Response(content=csv, media_type="text/csv",
+                    headers={"Content-Disposition": "attachment; filename=nexo_dp_relatorio.csv"})
 
 
 # ================= HOLERITE + FOLHA =================
