@@ -32,12 +32,21 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Frontend: AuthContext, Login, Register (seletor de perfil), Dashboard protegido por role.
 - Verificado: register→dashboard, login admin, cookies, UI. Credenciais em /app/memory/test_credentials.md.
 
+### 2026-06 — Módulos + IA de aderência (Candidato/Empresa/Funcionário)
+- Roteamento por perfil (App.js): company/admin→CompanyModule, employee→EmployeeModule, candidate→CandidateModule.
+- Candidato: editor de currículo (/api/resume/me), lista de vagas e candidatura (bloqueia sem currículo e duplicada).
+- Empresa: criar/listar vagas, banco de talentos, funcionários (add + senha temp), gerar holerite, ver atestados, feed.
+- IA de aderência (CORE): POST /api/jobs/{id}/ai-suggest via Emergent Claude (claude-sonnet-4-6) → ranking explicável (adherence %, matched, missing, strengths, attention, perguntas de entrevista). Verificado: Maria 97%.
+- Funcionário: ponto (geolocalização GPS), holerite (net=gross-deductions), atestado, feed.
+- Feed estilo Instagram (notícia/meta/aniversário) com curtidas e comentários, por empresa.
+- Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
+
 ## Backlog priorizado
 ### P0 (próximas etapas)
-- Painel de empresas: publicação de vagas (workflow + descrição por IA), busca/triagem de candidatos com aderência por IA.
-- Portal do candidato: currículo (upload PDF/DOCX + extração IA), jogos avaliativos.
 - Gating de funcionalidades por plano (assinatura ativa da empresa).
-- Google login (Emergent-managed) + LinkedIn OAuth (aguardando credenciais do usuário).
+- Currículo: upload PDF/DOCX + extração por IA (object storage).
+- Jogos avaliativos do candidato.
+- Google login (Emergent-managed) + LinkedIn OAuth (aguardando credenciais).
 - Pix para pagamentos à vista/único.
 
 ### P1

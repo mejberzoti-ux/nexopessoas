@@ -1,0 +1,301 @@
+import { useEffect, useState } from "react";
+import { api, listFromCsv } from "@/lib/api";
+import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
+import Feed from "@/components/Feed";
+import { toast } from "sonner";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy } from "lucide-react";
+
+const TABS = [
+  { id: "jobs", label: "Vagas & IA" },
+  { id: "pool", label: "Banco de Talentos" },
+  { id: "employees", label: "Funcionários" },
+  { id: "atestados", label: "Atestados" },
+  { id: "feed", label: "Feed" },
+];
+
+function AdherenceBar({ value }) {
+  const color = value >= 75 ? "#20B486" : value >= 50 ? "#2C75B9" : "#E9826E";
+  return (
+    <div className="flex items-center gap-2">
+      <div className="h-2 flex-1 rounded-full bg-slate-100 overflow-hidden">
+        <div className="h-full rounded-full" style={{ width: `${value}%`, backgroundColor: color }} />
+      </div>
+      <span className="text-sm font-bold" style={{ color }}>{value}%</span>
+    </div>
+  );
+}
+
+function JobsTab() {
+  const [jobs, setJobs] = useState([]);
+  const [selected, setSelected] = useState(null);
+  const [suggestions, setSuggestions] = useState([]);
+  const [loadingAI, setLoadingAI] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "" });
+
+  const load = () => api.get("/jobs").then((r) => setJobs(r.data.jobs));
+  useEffect(() => { load(); }, []);
+
+  const createJob = async () => {
+    if (!form.title.trim()) return toast.error("Informe o título da vaga");
+    try {
+      await api.post("/jobs", {
+        ...form, requirements: listFromCsv(form.requirements), desirables: listFromCsv(form.desirables),
+      });
+      toast.success("Vaga publicada!");
+      setCreating(false);
+      setForm({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "" });
+      load();
+    } catch (e) {
+      toast.error("Erro ao criar vaga");
+    }
+  };
+
+  const runAI = async (job) => {
+    setSelected(job);
+    setSuggestions([]);
+    setLoadingAI(true);
+    try {
+      const { data } = await api.post(`/jobs/${job.id}/ai-suggest`);
+      setSuggestions(data.suggestions || []);
+      if (!data.suggestions?.length) toast.info(data.message || "Sem candidatos no banco.");
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Falha na IA");
+    } finally {
+      setLoadingAI(false);
+    }
+  };
+
+  return (
+    <div data-testid="company-jobs-tab">
+      <div className="flex justify-between items-center mb-4">
+        <p className="text-sm text-[#667085]">Publique vagas e deixe a IA encontrar os melhores talentos.</p>
+        <Btn data-testid="new-job-btn" onClick={() => setCreating(!creating)}><Plus className="h-4 w-4" /> Nova vaga</Btn>
+      </div>
+
+      {creating && (
+        <Card className="mb-5" >
+          <div className="grid gap-3">
+            <Input data-testid="job-title" placeholder="Título da vaga *" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
+            <Textarea data-testid="job-desc" rows={2} placeholder="Descrição / responsabilidades" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
+            <div className="grid grid-cols-2 gap-3">
+              <Input data-testid="job-req" placeholder="Requisitos obrigatórios (vírgula)" value={form.requirements} onChange={(e) => setForm({ ...form, requirements: e.target.value })} />
+              <Input placeholder="Desejáveis (vírgula)" value={form.desirables} onChange={(e) => setForm({ ...form, desirables: e.target.value })} />
+              <Input placeholder="Local" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
+              <Input placeholder="Modelo (remoto/híbrido)" value={form.work_mode} onChange={(e) => setForm({ ...form, work_mode: e.target.value })} />
+              <Input placeholder="Senioridade" value={form.seniority} onChange={(e) => setForm({ ...form, seniority: e.target.value })} />
+              <Input placeholder="Faixa salarial" value={form.salary_range} onChange={(e) => setForm({ ...form, salary_range: e.target.value })} />
+            </div>
+            <div className="flex justify-end"><Btn data-testid="job-create-submit" onClick={createJob} variant="accent">Publicar vaga</Btn></div>
+          </div>
+        </Card>
+      )}
+
+      <div className="grid gap-4 lg:grid-cols-2">
+        <div className="space-y-3">
+          {jobs.length === 0 && <p className="text-sm text-[#667085]">Nenhuma vaga publicada.</p>}
+          {jobs.map((j) => (
+            <Card key={j.id} data-testid={`company-job-${j.id}`} className={selected?.id === j.id ? "ring-2 ring-[#7257C7]" : ""}>
+              <div className="flex items-start justify-between">
+                <div>
+                  <h3 className="font-display font-bold text-[#173B67]">{j.title}</h3>
+                  <p className="text-xs text-[#667085]">{(j.requirements || []).join(" · ")}</p>
+                </div>
+                <span className="text-xs rounded-full bg-[#20B486]/10 text-[#20B486] px-2 py-0.5 font-semibold">{j.status}</span>
+              </div>
+              <div className="mt-3">
+                <Btn data-testid={`ai-suggest-${j.id}`} onClick={() => runAI(j)} variant="purple" className="w-full">
+                  <Sparkles className="h-4 w-4" /> Sugerir candidatos com IA
+                </Btn>
+              </div>
+            </Card>
+          ))}
+        </div>
+
+        <div>
+          {selected && (
+            <Card data-testid="ai-suggestions-panel">
+              <div className="flex items-center gap-2 mb-3">
+                <Users className="h-5 w-5 text-[#7257C7]" />
+                <h3 className="font-display font-bold text-[#173B67]">Candidatos sugeridos — {selected.title}</h3>
+              </div>
+              {loadingAI && (
+                <div className="flex items-center gap-2 text-sm text-[#667085] py-6 justify-center">
+                  <Loader2 className="h-5 w-5 animate-spin text-[#7257C7]" /> A IA está analisando o banco de talentos...
+                </div>
+              )}
+              {!loadingAI && suggestions.length === 0 && (
+                <p className="text-sm text-[#667085]">Nenhuma sugestão. Cadastre currículos no banco de talentos.</p>
+              )}
+              <div className="space-y-4">
+                {suggestions.map((s, i) => (
+                  <div key={i} data-testid={`suggestion-${i}`} className="rounded-xl border border-slate-200 p-4">
+                    <div className="flex items-center justify-between mb-2">
+                      <span className="font-semibold text-[#173B67] flex items-center gap-1.5">
+                        {i === 0 && <Star className="h-4 w-4 text-[#20B486] fill-current" />}{s.name}
+                      </span>
+                    </div>
+                    <AdherenceBar value={s.adherence || 0} />
+                    <p className="mt-2 text-sm text-[#263238]">{s.summary}</p>
+                    {s.matched?.length > 0 && (
+                      <p className="mt-2 text-xs text-[#20B486]"><b>Atende:</b> {s.matched.join(", ")}</p>
+                    )}
+                    {s.missing?.length > 0 && (
+                      <p className="text-xs text-[#E9826E]"><b>Atenção:</b> {s.missing.join(", ")}</p>
+                    )}
+                    {s.interview_questions?.length > 0 && (
+                      <details className="mt-2">
+                        <summary className="text-xs font-semibold text-[#2C75B9] cursor-pointer">Perguntas para entrevista</summary>
+                        <ul className="mt-1 list-disc list-inside text-xs text-[#263238] space-y-0.5">
+                          {s.interview_questions.map((q, qi) => <li key={qi}>{q}</li>)}
+                        </ul>
+                      </details>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </Card>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function PoolTab() {
+  const [pool, setPool] = useState([]);
+  useEffect(() => { api.get("/talent-pool").then((r) => setPool(r.data.candidates)); }, []);
+  return (
+    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3" data-testid="pool-tab">
+      {pool.length === 0 && <p className="text-sm text-[#667085]">Nenhum currículo no banco ainda.</p>}
+      {pool.map((c, i) => (
+        <Card key={i} data-testid={`pool-candidate-${i}`}>
+          <h3 className="font-display font-bold text-[#173B67]">{c.candidate_name}</h3>
+          <p className="text-sm text-[#667085]">{c.headline}</p>
+          <p className="mt-1 text-xs text-[#667085]">{c.location} · {c.work_mode}</p>
+          <div className="mt-2 flex flex-wrap gap-1.5">
+            {(c.skills || []).slice(0, 6).map((s, si) => (
+              <span key={si} className="rounded-full bg-slate-100 px-2 py-0.5 text-xs">{s}</span>
+            ))}
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+function EmployeesTab() {
+  const [emps, setEmps] = useState([]);
+  const [form, setForm] = useState({ name: "", email: "", position: "", birthday: "" });
+  const [holForm, setHolForm] = useState({ employee_id: "", reference: "", gross: "", deductions: "" });
+  const load = () => api.get("/company/employees").then((r) => setEmps(r.data.employees));
+  useEffect(() => { load(); }, []);
+
+  const add = async () => {
+    if (!form.name || !form.email) return toast.error("Nome e e-mail obrigatórios");
+    try {
+      const { data } = await api.post("/company/employees", form);
+      toast.success(`Funcionário adicionado. Senha temporária: ${data.temp_password}`, { duration: 8000 });
+      setForm({ name: "", email: "", position: "", birthday: "" });
+      load();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Erro");
+    }
+  };
+
+  const createHolerite = async () => {
+    if (!holForm.employee_id || !holForm.reference || !holForm.gross) return toast.error("Preencha os campos do holerite");
+    try {
+      await api.post("/company/holerite", {
+        employee_id: holForm.employee_id, reference: holForm.reference,
+        gross: parseFloat(holForm.gross), deductions: parseFloat(holForm.deductions || 0),
+      });
+      toast.success("Holerite gerado para o funcionário");
+      setHolForm({ employee_id: "", reference: "", gross: "", deductions: "" });
+    } catch (e) {
+      toast.error("Erro ao gerar holerite");
+    }
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2" data-testid="employees-tab">
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><UserPlus className="h-5 w-5" /> Adicionar funcionário</h3>
+        <div className="grid gap-3">
+          <Input data-testid="emp-name" placeholder="Nome" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+          <Input data-testid="emp-email" placeholder="E-mail" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
+          <div className="grid grid-cols-2 gap-3">
+            <Input placeholder="Cargo" value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} />
+            <Input placeholder="Aniversário (DD/MM)" value={form.birthday} onChange={(e) => setForm({ ...form, birthday: e.target.value })} />
+          </div>
+          <Btn data-testid="emp-add" onClick={add} variant="accent">Adicionar</Btn>
+        </div>
+
+        <h3 className="font-display font-bold text-[#173B67] mt-6 mb-3 flex items-center gap-2"><FileText className="h-5 w-5" /> Gerar holerite</h3>
+        <div className="grid gap-3">
+          <select data-testid="hol-emp" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.employee_id} onChange={(e) => setHolForm({ ...holForm, employee_id: e.target.value })}>
+            <option value="">Selecione o funcionário</option>
+            {emps.map((e2, i) => <option key={i} value={e2.id || e2._id || ""}>{e2.name}</option>)}
+          </select>
+          <div className="grid grid-cols-3 gap-3">
+            <Input placeholder="Ref (06/2026)" value={holForm.reference} onChange={(e) => setHolForm({ ...holForm, reference: e.target.value })} />
+            <Input placeholder="Bruto" type="number" value={holForm.gross} onChange={(e) => setHolForm({ ...holForm, gross: e.target.value })} />
+            <Input placeholder="Descontos" type="number" value={holForm.deductions} onChange={(e) => setHolForm({ ...holForm, deductions: e.target.value })} />
+          </div>
+          <Btn data-testid="hol-create" onClick={createHolerite}>Gerar holerite</Btn>
+        </div>
+      </Card>
+
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3">Equipe ({emps.length})</h3>
+        {emps.length === 0 && <p className="text-sm text-[#667085]">Nenhum funcionário cadastrado.</p>}
+        <div className="space-y-2">
+          {emps.map((e2, i) => (
+            <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
+              <div>
+                <p className="font-semibold text-[#173B67] text-sm">{e2.name}</p>
+                <p className="text-xs text-[#667085]">{e2.position || "—"} · {e2.email}</p>
+              </div>
+              <span className="text-xs text-[#667085]">{e2.birthday}</span>
+            </div>
+          ))}
+        </div>
+      </Card>
+    </div>
+  );
+}
+
+function AtestadosTab() {
+  const [ats, setAts] = useState([]);
+  useEffect(() => { api.get("/company/atestados").then((r) => setAts(r.data.atestados)); }, []);
+  return (
+    <div className="space-y-3 max-w-3xl" data-testid="company-atestados-tab">
+      {ats.length === 0 && <p className="text-sm text-[#667085]">Nenhum atestado recebido.</p>}
+      {ats.map((a, i) => (
+        <Card key={i}>
+          <div className="flex items-center justify-between">
+            <div>
+              <p className="font-semibold text-[#173B67]">{a.employee_name}</p>
+              <p className="text-sm text-[#667085]">{a.start_date} → {a.end_date} · {a.reason}</p>
+              {a.note && <p className="text-sm text-[#263238] mt-1">{a.note}</p>}
+            </div>
+            <span className="text-xs rounded-full bg-[#7257C7]/10 text-[#7257C7] px-2 py-1 font-semibold">{a.status}</span>
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
+export default function CompanyModule() {
+  const [tab, setTab] = useState("jobs");
+  return (
+    <ModuleShell title="Painel da Empresa" tabs={TABS} active={tab} onTab={setTab}>
+      {tab === "jobs" && <JobsTab />}
+      {tab === "pool" && <PoolTab />}
+      {tab === "employees" && <EmployeesTab />}
+      {tab === "atestados" && <AtestadosTab />}
+      {tab === "feed" && <Feed canPost={true} />}
+    </ModuleShell>
+  );
+}

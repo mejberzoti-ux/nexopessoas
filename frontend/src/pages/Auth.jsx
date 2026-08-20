@@ -69,7 +69,7 @@ export function Login() {
     setLoading(true);
     try {
       await login(email, password);
-      nav("/dashboard");
+      nav("/app");
     } catch (err) {
       setError(formatApiErrorDetail(err.response?.data?.detail) || err.message);
     } finally {
@@ -137,7 +137,7 @@ export function Register() {
     setLoading(true);
     try {
       await register(form);
-      nav("/dashboard");
+      nav("/app");
     } catch (err) {
       setError(formatApiErrorDetail(err.response?.data?.detail) || err.message);
     } finally {
