@@ -1,6 +1,7 @@
 import { useAuth } from "@/context/AuthContext";
 import { useNavigate } from "react-router-dom";
 import { Zap, LogOut } from "lucide-react";
+import NotificationBell from "@/components/NotificationBell";
 
 const ROLE_LABEL = { candidate: "Candidato", company: "Empresa", employee: "Funcionário", admin: "Admin" };
 
@@ -22,6 +23,7 @@ export default function ModuleShell({ title, tabs, active, onTab, children, righ
           </div>
           <div className="ml-auto flex items-center gap-2 sm:gap-3 shrink-0">
             {right}
+            <NotificationBell />
             <button
               data-testid="logout-btn"
               onClick={async () => { await logout(); nav("/login"); }}

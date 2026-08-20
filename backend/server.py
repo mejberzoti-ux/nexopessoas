@@ -25,6 +25,7 @@ import stripe
 import io
 import asyncio
 import resend
+from pywebpush import webpush, WebPushException
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib import colors
@@ -47,6 +48,11 @@ RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
 SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
 if RESEND_API_KEY:
     resend.api_key = RESEND_API_KEY
+
+VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "")
+VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:contato@nexopessoas.com")
+_vapid_b64 = os.environ.get("VAPID_PRIVATE_KEY_B64", "")
+VAPID_PRIVATE_PEM = base64.b64decode(_vapid_b64).decode() if _vapid_b64 else ""
 
 JWT_ALGORITHM = "HS256"
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
@@ -1379,6 +1385,114 @@ async def holerite_pdf(holerite_id: str, user: dict = Depends(get_current_user))
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
 
 
+# ================= NOTIFICATIONS / PUSH =================
+def web_push_enabled() -> bool:
+    return bool(VAPID_PUBLIC_KEY and VAPID_PRIVATE_PEM)
+
+
+def _send_web_push_sync(sub: dict, payload: dict) -> bool:
+    try:
+        webpush(
+            subscription_info={"endpoint": sub["endpoint"], "keys": sub["keys"]},
+            data=json.dumps(payload),
+            vapid_private_key=VAPID_PRIVATE_PEM,
+            vapid_claims={"sub": VAPID_SUBJECT},
+            ttl=3600,
+        )
+        return True
+    except WebPushException as exc:
+        status = getattr(getattr(exc, "response", None), "status_code", None)
+        if status in (404, 410):
+            return False
+        logging.warning("web push failed: %s", exc)
+        return True
+    except Exception:
+        logging.exception("web push error")
+        return True
+
+
+async def notify_user(user_id: str, ntype: str, title: str, body: str, url: str = "/app", data: dict = None):
+    """Cria a notificação in-app e dispara Web Push para as inscrições do usuário."""
+    doc = {"id": str(uuid.uuid4()), "user_id": user_id, "type": ntype, "title": title,
+           "body": body, "url": url, "data": data or {}, "read": False,
+           "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.notifications.insert_one(dict(doc))
+    if not web_push_enabled():
+        return
+    payload = {"notificationId": doc["id"], "title": title, "body": body, "url": url, "data": data or {}}
+    subs = await db.push_subscriptions.find({"user_id": user_id, "platform": "web"}).to_list(None)
+    for sub in subs:
+        ok = await asyncio.to_thread(_send_web_push_sync, sub, payload)
+        if not ok:
+            await db.push_subscriptions.delete_one({"_id": sub["_id"]})
+
+
+class WebSubscriptionIn(BaseModel):
+    endpoint: str
+    keys: dict
+
+
+@api_router.get("/push/config")
+async def push_config():
+    return {"vapidPublicKey": VAPID_PUBLIC_KEY, "enabled": web_push_enabled()}
+
+
+@api_router.post("/push/web-subscriptions")
+async def save_web_subscription(sub: WebSubscriptionIn, user: dict = Depends(get_current_user)):
+    await db.push_subscriptions.update_one(
+        {"user_id": user["id"], "endpoint": sub.endpoint},
+        {"$set": {"user_id": user["id"], "platform": "web", "endpoint": sub.endpoint,
+                  "keys": sub.keys, "updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+class NativeRegIn(BaseModel):
+    platform: str
+    token: str
+
+
+@api_router.post("/push/native-registration")
+async def save_native_registration(reg: NativeRegIn, user: dict = Depends(get_current_user)):
+    if reg.platform not in ("ios", "android"):
+        raise HTTPException(400, "plataforma inválida")
+    await db.push_subscriptions.update_one(
+        {"user_id": user["id"], "token": reg.token},
+        {"$set": {"user_id": user["id"], "platform": reg.platform, "token": reg.token,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}},
+        upsert=True,
+    )
+    return {"ok": True}
+
+
+@api_router.get("/notifications")
+async def list_notifications(user: dict = Depends(get_current_user)):
+    rows = await db.notifications.find({"user_id": user["id"]}, {"_id": 0}).sort("created_at", -1).limit(50).to_list(50)
+    unread = await db.notifications.count_documents({"user_id": user["id"], "read": False})
+    return {"notifications": rows, "unread": unread}
+
+
+@api_router.post("/notifications/{notification_id}/read")
+async def mark_notification_read(notification_id: str, user: dict = Depends(get_current_user)):
+    await db.notifications.update_one({"id": notification_id, "user_id": user["id"]}, {"$set": {"read": True}})
+    return {"ok": True}
+
+
+@api_router.post("/notifications/read-all")
+async def mark_all_read(user: dict = Depends(get_current_user)):
+    await db.notifications.update_many({"user_id": user["id"], "read": False}, {"$set": {"read": True}})
+    return {"ok": True}
+
+
+@api_router.post("/notifications/test")
+async def test_notification(user: dict = Depends(get_current_user)):
+    await notify_user(user["id"], "teste", "Notificação de teste",
+                      "As notificações estão funcionando! 🎉", "/app")
+    return {"ok": True}
+
+
+
 def _holerite_label(h: dict) -> str:
     return {"decimo": "13º Salário", "ferias": "Férias"}.get(h.get("type", "mensal"), "Holerite")
 
@@ -1456,6 +1570,10 @@ async def validate_holerite(holerite_id: str, user: dict = Depends(require_role(
         "email_detail": email_res.get("reason") or email_res.get("email_id") or "",
     }})
     doc = await db.holerites.find_one({"id": holerite_id}, {"_id": 0})
+    await notify_user(h["employee_id"], "holerite",
+                      f"{_holerite_label(h)} disponível",
+                      f"Sua folha de {h.get('reference','')} foi validada. Líquido {_fmt_brl(h.get('net',0))}.",
+                      "/app", {"holerite_id": holerite_id})
     msg = "Folha validada e recibo enviado por e-mail" if email_status == "enviado" else (
         "Folha validada. Envio de e-mail pendente: configure RESEND_API_KEY no .env do backend." if email_status == "pendente"
         else "Folha validada, mas houve falha no envio do e-mail.")
@@ -1943,6 +2061,9 @@ async def create_contract(data: ContractInput, user: dict = Depends(require_role
            "signature": None, "created_at": datetime.now(timezone.utc).isoformat()}
     await db.contracts.insert_one(dict(doc))
     doc.pop("_id", None)
+    await notify_user(data.employee_id, "contrato", "Contrato pronto para assinar",
+                      f"Seu {title} está disponível. Abra o app para assinar.",
+                      "/app", {"contract_id": doc["id"]})
     return {"message": "Contrato gerado e enviado para assinatura", "contract": doc}
 
 
@@ -2076,6 +2197,9 @@ async def send_contract_certified(cid: str, user: dict = Depends(require_role("c
            "updated_at": datetime.now(timezone.utc).isoformat()}
     await db.contracts.update_one({"id": cid}, {"$set": upd})
     doc = await db.contracts.find_one({"id": cid}, {"_id": 0})
+    await notify_user(c["employee_id"], "contrato", "Assinatura certificada solicitada",
+                      f"{c.get('title','Seu contrato')} aguarda sua assinatura com validade jurídica (ZapSign).",
+                      "/app", {"contract_id": cid})
     return {"message": "Contrato enviado para assinatura certificada (ZapSign)", "contract": doc}
 
 

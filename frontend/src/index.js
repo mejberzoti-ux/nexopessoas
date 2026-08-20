@@ -27,3 +27,5 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/service-worker.js").catch(() => {});
   });
 }
+
+import("@/lib/nativePush").then((m) => m.initNativePush()).catch(() => {});
