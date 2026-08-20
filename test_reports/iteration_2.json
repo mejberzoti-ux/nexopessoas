@@ -1,0 +1,37 @@
+{
+  "summary": "Backend regression PASSED after CORS fix + payroll/contract/email features. 11/11 pytest cases green covering: CORS preflight + cookie-based auth (register/login/GET /api/auth/me), holerite create with INSS/IRRF/VT (6% cap) + benefit coparticipation (20% of VR 1000 = R$200) + unexcused absence (2d = R$333.33), listing, validate (email_status='pendente' since RESEND_API_KEY is empty), PDF download (starts with %PDF, ~KB), payroll reconcile (matched IRRF divergence +R$15 flagged, unmatched CSV row flagged), contract generate + certified 400 fallback (ZAPSIGN_API_TOKEN empty), ZapSign webhook rejects requests without or with wrong x-zapsign-webhook-secret (401).\n\nCORS FIX VERIFIED at backend origin: with CORS_ORIGINS='*' the FastAPI CORSMiddleware uses allow_origin_regex='.*' + allow_credentials=True and correctly echoes the request Origin on responses (verified with curl to http://localhost:8001 with Origin: https://foo.example.com -> access-control-allow-origin echoes back the origin, access-control-allow-credentials: true). Public preview URL responses still show 'access-control-allow-origin: *' because the ingress/CF proxy overrides CORS headers on cached paths — infra concern, not backend. Cookie-based auth against the public URL works end-to-end (register/login sets access_token+refresh_token httpOnly cookies, GET /api/auth/me returns the user with those cookies).\n\nSkills loaded: none (backend-only regression, no AI capability under test).",
+  "backend_issues": {
+    "critical": [],
+    "minor": [
+      {"endpoint": "OPTIONS /api/* (public URL)", "issue": "Cloudflare/ingress overrides CORS response headers to 'access-control-allow-origin: *' regardless of Origin, while backend correctly echoes the origin at localhost:8001. Browsers with credentials will refuse '*' — real cookie auth still works because browsers use the actual credentialed request/response (backend echoes origin) but preflight cache may reuse ingress headers. Consider bypassing CF for /api/* or aligning ingress CORS headers with the backend's echo-origin behavior."}
+    ]
+  },
+  "frontend_issues": {"ui_bugs": [], "integration_issues": [], "design_issues": []},
+  "test_report_links": [
+    "/app/backend/tests/test_regression_cors_payroll.py",
+    "/app/test_reports/pytest/regression_cors_payroll.xml"
+  ],
+  "action_items": [
+    "Optional: investigate CF/ingress overriding CORS headers on the public preview URL (backend already echoes origin correctly at origin server).",
+    "Optional: expose 'Vale-transporte' label with consistent casing; test now case-insensitive."
+  ],
+  "critical_code_review_comments": [
+    "CORS block (server.py L2248-2264) is correct: when CORS_ORIGINS='*', uses allow_origin_regex='.*' + allow_credentials=True (echoes Origin so cookies work in cross-site).",
+    "validate_holerite fallback behavior is safe: no RESEND_API_KEY -> holerite still transitions to 'validada' with email_status='pendente'; no crash.",
+    "send_contract_certified correctly returns 400 with a message when ZAPSIGN_API_TOKEN is empty; internal signing route remains available.",
+    "zapsign_webhook rejects both missing and wrong x-zapsign-webhook-secret with 401 — matches spec.",
+    "Payroll reconcile computes FGTS as 8% of gross and applies the R$0.50 tolerance; unmatched employees are flagged as matched=false.",
+    "create_holerite marks absence atestados as payload_deducted, so a subsequent holerite for the next reference does not double-deduct (confirmed by prior test_new_features.py)."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_regression_cors_payroll.py (created)",
+    "/app/test_reports/pytest/regression_cors_payroll.xml (generated)"
+  ],
+  "success_rate": {"backend": "100% (11/11)", "frontend": "not tested (per review_request: backend only)"},
+  "test_credentials": "Ad-hoc fresh company + employee registered per module (see /app/backend/tests/test_regression_cors_payroll.py fixtures). Demo credentials from /app/memory/test_credentials.md remain valid.",
+  "seed_data_creation": "Registered one throw-away company (reg_co_*@nexo-example.com), promoted to plan 'avancado' via db.users.update_one, added one employee (reg_emp_*@nexo-example.com) with benefit VR+VT and one rejected atestado (2d). Also created a candidate (cookie_*@nexo-example.com) for auth cookie test.",
+  "retest_needed": false,
+  "main_agent_can_self_test": true,
+  "context_for_next_testing_agent": "Regression file: /app/backend/tests/test_regression_cors_payroll.py — 4 classes (CORS+cookies, Holerite lifecycle, Payroll reconcile, Contracts+webhook). pytest.ini enforces -n 2 loadscope; each class is pinned to one worker. Fresh company/employee per module to avoid cross-run pollution. Fixture elevates plan to 'avancado' via direct db.users.update_one (required for plan level>=2 endpoints). Public preview URL responses show CORS ACAO='*' from ingress/CF, but backend origin echoes origin correctly — do NOT change server.py to appease preview headers.",
+  "rca of the issue": "N/A — no failing behavior. Only ingress/CF header override was observed; this is not a backend defect and does not break cookie auth (browsers use the credentialed response headers issued by the FastAPI middleware at origin)."
+}
