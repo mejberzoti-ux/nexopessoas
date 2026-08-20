@@ -169,9 +169,20 @@ function JobsTab() {
           </div>
           <div className="mt-4">
             {j.applied ? (
-              <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-[#20B486]">
-                <Check className="h-4 w-4" /> Candidatura enviada
-              </span>
+              (() => {
+                const st = j.application_status || "recebida";
+                const meta = {
+                  recebida: { label: "Candidatura enviada", color: "#20B486" },
+                  entrevista: { label: "Convidado(a) para entrevista", color: "#2C75B9" },
+                  aprovado: { label: "Aprovado(a) no processo 🎉", color: "#20B486" },
+                  reprovado: { label: "Não selecionado(a) desta vez", color: "#E9826E" },
+                }[st] || { label: "Candidatura enviada", color: "#20B486" };
+                return (
+                  <span data-testid={`application-status-${j.id}`} className="inline-flex items-center gap-1.5 text-sm font-semibold" style={{ color: meta.color }}>
+                    <Check className="h-4 w-4" /> {meta.label}
+                  </span>
+                );
+              })()
             ) : (
               <Btn data-testid={`apply-${j.id}`} onClick={() => apply(j.id)}>Candidatar-se</Btn>
             )}

@@ -37,6 +37,7 @@ function JobsTab() {
   const [loadingAI, setLoadingAI] = useState(false);
   const [creating, setCreating] = useState(false);
   const [depts, setDepts] = useState([]);
+  const [applicants, setApplicants] = useState(null);
   const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" });
 
   const load = useCallback(() => api.get("/jobs").then((r) => setJobs(r.data.jobs)), []);
@@ -62,6 +63,7 @@ function JobsTab() {
   const runAI = async (job) => {
     setSelected(job);
     setSuggestions([]);
+    setApplicants(null);
     setLoadingAI(true);
     try {
       const { data } = await api.post(`/jobs/${job.id}/ai-suggest`);
@@ -71,6 +73,28 @@ function JobsTab() {
       toast.error(e.response?.data?.detail || "Falha na IA");
     } finally {
       setLoadingAI(false);
+    }
+  };
+
+  const viewApplicants = async (job) => {
+    setSelected(job);
+    setSuggestions([]);
+    try {
+      const { data } = await api.get(`/jobs/${job.id}/applicants`);
+      setApplicants(data.applicants || []);
+    } catch (e) {
+      toast.error("Erro ao carregar candidaturas");
+    }
+  };
+
+  const decideApp = async (appId, decision) => {
+    try {
+      await api.post(`/applications/${appId}/decision`, { decision });
+      const labels = { aprovado: "aprovado", reprovado: "reprovado", entrevista: "convidado p/ entrevista" };
+      toast.success(`Candidato ${labels[decision]} — notificação enviada`);
+      if (selected) viewApplicants(selected);
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Erro ao decidir");
     }
   };
 
@@ -130,9 +154,12 @@ function JobsTab() {
                 </div>
                 <span className="text-xs rounded-full bg-[#20B486]/10 text-[#20B486] px-2 py-0.5 font-semibold">{j.status}</span>
               </div>
-              <div className="mt-3">
+              <div className="mt-3 grid gap-2">
                 <Btn data-testid={`ai-suggest-${j.id}`} onClick={() => runAI(j)} variant="purple" className="w-full">
                   <Sparkles className="h-4 w-4" /> Sugerir candidatos com IA
+                </Btn>
+                <Btn data-testid={`view-applicants-${j.id}`} onClick={() => viewApplicants(j)} variant="ghost" className="w-full">
+                  <Users className="h-4 w-4" /> Ver candidaturas
                 </Btn>
               </div>
             </Card>
@@ -180,6 +207,38 @@ function JobsTab() {
                     )}
                   </div>
                 ))}
+              </div>
+            </Card>
+          )}
+          {applicants !== null && (
+            <Card data-testid="applicants-panel" className="mt-4">
+              <div className="flex items-center gap-2 mb-3">
+                <Users className="h-5 w-5 text-[#20B486]" />
+                <h3 className="font-display font-bold text-[#173B67]">Candidaturas{selected ? ` — ${selected.title}` : ""}</h3>
+              </div>
+              {applicants.length === 0 && (
+                <p className="text-sm text-[#667085]">Nenhuma candidatura recebida para esta vaga ainda.</p>
+              )}
+              <div className="space-y-3">
+                {applicants.map((a) => {
+                  const st = a.status || "recebida";
+                  const stColor = st === "aprovado" ? "#20B486" : st === "reprovado" ? "#E9826E" : st === "entrevista" ? "#2C75B9" : "#7257C7";
+                  return (
+                    <div key={a.id} data-testid={`applicant-${a.id}`} className="rounded-xl border border-slate-200 p-3">
+                      <div className="flex items-center justify-between">
+                        <span className="font-semibold text-[#173B67] text-sm">{a.candidate_name}</span>
+                        <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: `${stColor}20`, color: stColor }}>{st}</span>
+                      </div>
+                      {a.ai_score != null && <p className="mt-1 text-xs text-[#667085]">Aderência IA: <b className="text-[#7257C7]">{a.ai_score}%</b></p>}
+                      {a.cover && <p className="mt-1 text-xs text-[#667085] line-clamp-2">{a.cover}</p>}
+                      <div className="mt-2 flex flex-wrap gap-2">
+                        <button data-testid={`approve-${a.id}`} onClick={() => decideApp(a.id, "aprovado")} className="text-xs inline-flex items-center gap-1 text-[#20B486] font-semibold hover:underline"><Check className="h-3.5 w-3.5" /> Aprovar</button>
+                        <button data-testid={`interview-${a.id}`} onClick={() => decideApp(a.id, "entrevista")} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] font-semibold hover:underline"><Users className="h-3.5 w-3.5" /> Entrevista</button>
+                        <button data-testid={`reject-${a.id}`} onClick={() => decideApp(a.id, "reprovado")} className="text-xs inline-flex items-center gap-1 text-[#E9826E] font-semibold hover:underline"><X className="h-3.5 w-3.5" /> Reprovar</button>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </Card>
           )}

@@ -38,10 +38,19 @@ export default function Pricing() {
 
   const subscribe = async (plan) => {
     const price = plan.prices[cycle];
-    setLoadingKey(price.lookup_key);
+    await startCheckout(price.lookup_key);
+  };
+
+  const payAvista = async (plan) => {
+    const price = plan.prices[cycle];
+    await startCheckout(`${price.lookup_key}_avista`);
+  };
+
+  const startCheckout = async (lookup_key) => {
+    setLoadingKey(lookup_key);
     try {
       const { data } = await axios.post(`${API}/payments/checkout`, {
-        lookup_key: price.lookup_key,
+        lookup_key,
         origin_url: window.location.origin,
         user_id: user && user.id ? user.id : null,
       });
@@ -176,6 +185,23 @@ export default function Pricing() {
                 )}
               </button>
 
+              {cycle !== "mensal" && (
+                <button
+                  data-testid={`pay-avista-${plan.id}`}
+                  onClick={() => payAvista(plan)}
+                  disabled={loadingKey === `${price.lookup_key}_avista`}
+                  className="mt-2 inline-flex items-center justify-center gap-2 rounded-xl px-5 py-2.5 font-semibold text-sm border border-[#20B486] text-[#20B486] hover:bg-[#20B486]/5 transition-colors disabled:opacity-60"
+                >
+                  {loadingKey === `${price.lookup_key}_avista` ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin" /> Redirecionando...
+                    </>
+                  ) : (
+                    "Pagar à vista (Pix / boleto)"
+                  )}
+                </button>
+              )}
+
               <ul className="mt-7 space-y-3">
                 {plan.features.map((f) => (
                   <li key={f} className="flex items-start gap-2 text-sm text-[#263238]">
@@ -190,7 +216,7 @@ export default function Pricing() {
       </section>
 
       <footer className="max-w-6xl mx-auto px-6 pb-12 text-center text-sm text-[#667085]">
-        Pagamento seguro via Stripe · Cancele quando quiser · Cartão de teste: 4242 4242 4242 4242
+        Pagamento seguro via Stripe · Assinatura ou à vista (Pix / boleto) · Cancele quando quiser · Cartão de teste: 4242 4242 4242 4242
       </footer>
     </div>
   );

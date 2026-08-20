@@ -719,10 +719,11 @@ async def list_jobs(user: dict = Depends(get_current_user)):
     q = {"company_id": user["id"]} if user["role"] == "company" else {"status": "open"}
     jobs = await db.jobs.find(q, {"_id": 0}).sort("created_at", -1).to_list(200)
     if user["role"] == "candidate":
-        applied = await db.applications.find({"candidate_id": user["id"]}, {"_id": 0, "job_id": 1}).to_list(500)
-        applied_ids = {a["job_id"] for a in applied}
+        applied = await db.applications.find({"candidate_id": user["id"]}, {"_id": 0, "job_id": 1, "status": 1}).to_list(500)
+        status_by_job = {a["job_id"]: a.get("status", "recebida") for a in applied}
         for j in jobs:
-            j["applied"] = j["id"] in applied_ids
+            j["applied"] = j["id"] in status_by_job
+            j["application_status"] = status_by_job.get(j["id"])
     return {"jobs": jobs}
 
 
@@ -764,6 +765,42 @@ async def job_applicants(job_id: str, user: dict = Depends(require_role("company
         raise HTTPException(404, "Vaga não encontrada")
     apps = await db.applications.find({"job_id": job_id}, {"_id": 0}).to_list(500)
     return {"applicants": apps}
+
+
+class ApplicationDecision(BaseModel):
+    decision: str  # aprovado | reprovado | entrevista
+
+
+_APP_DECISION_MSG = {
+    "aprovado": ("🎉 Você foi aprovado(a)!",
+                 "Parabéns! Você avançou no processo seletivo da vaga \"{job}\" na {company}. Em breve entraremos em contato."),
+    "entrevista": ("Você foi convidado(a) para entrevista",
+                   "A {company} quer conversar com você sobre a vaga \"{job}\". Fique atento(a) ao seu contato."),
+    "reprovado": ("Atualização sobre sua candidatura",
+                  "Agradecemos seu interesse na vaga \"{job}\" na {company}. Desta vez seguimos com outros perfis, mas seu currículo fica no nosso banco de talentos."),
+}
+
+
+@api_router.post("/applications/{application_id}/decision")
+async def decide_application(application_id: str, data: ApplicationDecision,
+                            user: dict = Depends(require_role("company"))):
+    if data.decision not in _APP_DECISION_MSG:
+        raise HTTPException(400, "Decisão inválida")
+    app = await db.applications.find_one({"id": application_id, "company_id": user["id"]})
+    if not app:
+        raise HTTPException(404, "Candidatura não encontrada")
+    job = await db.jobs.find_one({"id": app["job_id"]}, {"title": 1})
+    job_title = (job or {}).get("title", "a vaga")
+    status_map = {"aprovado": "aprovado", "entrevista": "entrevista", "reprovado": "reprovado"}
+    await db.applications.update_one({"id": application_id},
+        {"$set": {"status": status_map[data.decision],
+                  "decided_at": datetime.now(timezone.utc).isoformat()}})
+    title, body_tpl = _APP_DECISION_MSG[data.decision]
+    await notify_user(app["candidate_id"], "selecao", title,
+                      body_tpl.format(job=job_title, company=user.get("name", "empresa")),
+                      "/app", {"application_id": application_id, "job_id": app["job_id"]},
+                      category="selecao")
+    return {"message": f"Candidato notificado: {data.decision}", "status": status_map[data.decision]}
 
 
 # ---- AI adherence: suggest candidates from talent pool ----
@@ -2483,17 +2520,28 @@ async def create_checkout(req: CheckoutRequest):
     if not prices:
         raise HTTPException(500, f"Price not found: {req.lookup_key}")
     price = prices[0]
+    mode = "subscription" if price.recurring else "payment"
     kwargs = dict(
         line_items=[{"price": price.id, "quantity": req.quantity}],
-        mode="subscription" if price.recurring else "payment",
+        mode=mode,
         success_url=f"{req.origin_url}/payment/success?session_id={{CHECKOUT_SESSION_ID}}",
         cancel_url=f"{req.origin_url}/payment/cancel",
         metadata={"user_id": req.user_id or "", "lookup_key": req.lookup_key},
     )
-    try:
-        session = stripe.checkout.Session.create(**kwargs, payment_method_types=["card", "boleto"])
-    except stripe.error.InvalidRequestError:
-        session = stripe.checkout.Session.create(**kwargs, payment_method_types=["card"])
+    # Pix só funciona em pagamento único (à vista); boleto+cartão em ambos.
+    if mode == "payment":
+        method_sets = [["card", "boleto", "pix"], ["card", "boleto"], ["card"]]
+    else:
+        method_sets = [["card", "boleto"], ["card"]]
+    session = None
+    for methods in method_sets:
+        try:
+            session = stripe.checkout.Session.create(**kwargs, payment_method_types=methods)
+            break
+        except stripe.error.InvalidRequestError:
+            continue
+    if session is None:
+        raise HTTPException(500, "Falha ao criar sessão de pagamento")
 
     await db.payment_transactions.insert_one({
         "session_id": session.id, "user_id": req.user_id, "lookup_key": req.lookup_key,
