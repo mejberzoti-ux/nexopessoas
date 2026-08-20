@@ -42,6 +42,11 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
 ## Backlog priorizado
+### 2026-06 — Assinatura Certificada (ZapSign), Descontos na folha, Recibo PDF
+- **Assinatura certificada (ZapSign)**: integração via playbook. Empresa gera contrato → botão "Assinatura certificada" cria documento na ZapSign (PDF via reportlab) e recebe `sign_url`; funcionário assina no link com validade jurídica; status sincronizado por `GET /contracts/{id}/refresh` (polling) e webhook `POST /api/webhooks/zapsign` (protegido por secret). Fallback: sem `ZAPSIGN_API_TOKEN` no .env, mantém assinatura interna (aceite in-app). Env: ZAPSIGN_API_BASE/TOKEN/WEBHOOK_SECRET. Validado (fallback 400, webhook 401 sem secret).
+- **Descontos no holerite mensal**: `POST /company/holerite` agora deduz automaticamente (a) faltas não abonadas — atestados `rejeitado` ainda não descontados, proporcional (bruto/30 × dias), marcados `payroll_deducted` para não duplicar; (b) coparticipação do funcionário em benefícios — campo `coparticipation_pct` por cartão (não incide sobre VT). Validado: bruto 5000 → INSS 509,60 / IRRF 347,57 / VT 250 / copart 200 / faltas 333,33 / líquido 3.359,50; 2ª folha não redesconta a mesma falta.
+- **Recibo em PDF**: `GET /holerite/{id}/pdf` (reportlab) gera recibo individual (holerite mensal, 13º e férias) com identidade Nexo, dados empresa/funcionário, itens e líquido. Frontend: botão "Baixar PDF" em cada card do funcionário (`downloadFile` via blob). Validado por curl (%PDF) e UI.
+
 ### 2026-06 — PDF, 13º/Férias, Contratos
 - Export PDF do dashboard de DP via impressão do navegador (window.print + CSS de impressão que oculta nav/filtros); CSV mantido.
 - 13º e Férias no motor de folha: 13º proporcional (INSS+IRRF) e férias (base + 1/3 constitucional, INSS+IRRF). Validado (13º net 3.464,04; férias net 4.359,38).

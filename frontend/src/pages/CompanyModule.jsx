@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, listFromCsv } from "@/lib/api";
+import { api, listFromCsv, downloadFile } from "@/lib/api";
 import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import { toast } from "sonner";
-import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus, Cake, Plane } from "lucide-react";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus, Cake, Plane, ShieldCheck, Download, RefreshCw } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 
 const TABS = [
@@ -199,8 +199,10 @@ function EmployeesTab() {
   const [depts, setDepts] = useState([]);
   const [form, setForm] = useState({ name: "", email: "", position: "", birthday: "", department_id: "", contract_type: "CLT", experience_end_date: "" });
   const [holForm, setHolForm] = useState({ employee_id: "", reference: "", gross: "", other_deductions: "", tipo: "mensal", days: "30" });
+  const [contracts, setContracts] = useState([]);
   const load = () => api.get("/company/employees").then((r) => setEmps(r.data.employees));
-  useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, []);
+  const loadContracts = () => api.get("/company/contracts").then((r) => setContracts(r.data.contracts));
+  useEffect(() => { load(); loadContracts(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, []);
 
   const add = async () => {
     if (!form.name || !form.email) return toast.error("Nome e e-mail obrigatórios");
@@ -227,7 +229,24 @@ function EmployeesTab() {
     try {
       await api.post("/company/contracts", { employee_id: emp.id, salary, role: emp.position });
       toast.success("Contrato gerado e enviado para assinatura do colaborador");
+      loadContracts();
     } catch (e) { toast.error(e.response?.data?.detail || "Erro ao gerar contrato"); }
+  };
+
+  const sendCertified = async (cid) => {
+    try {
+      await api.post(`/company/contracts/${cid}/certified`);
+      toast.success("Contrato enviado para assinatura certificada (ZapSign)");
+      loadContracts();
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro ao enviar para ZapSign"); }
+  };
+
+  const refreshCertified = async (cid) => {
+    try {
+      const r = await api.get(`/contracts/${cid}/refresh`);
+      toast.info(`Status: ${r.data.contract.status}`);
+      loadContracts();
+    } catch (e) { toast.error("Erro ao atualizar status"); }
   };
 
   const createHolerite = async () => {
@@ -313,6 +332,36 @@ function EmployeesTab() {
                       <UserMinus className="h-3.5 w-3.5" /> Desligar
                     </button>
                   </>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card data-testid="company-contracts-card" className="lg:col-span-2">
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><ShieldCheck className="h-5 w-5 text-[#20B486]" /> Contratos & Assinatura Certificada</h3>
+        {contracts.length === 0 && <p className="text-sm text-[#667085]">Nenhum contrato gerado ainda. Use o botão "Contrato" ao lado de cada funcionário.</p>}
+        <div className="space-y-2">
+          {contracts.map((c) => (
+            <div key={c.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2">
+              <div>
+                <p className="font-semibold text-[#173B67] text-sm">{c.title}</p>
+                <p className="text-xs text-[#667085]">{c.employee_name} · {c.contract_type} · {(c.salary || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: c.status === "assinado" ? "#20B48620" : "#7257C720", color: c.status === "assinado" ? "#20B486" : "#7257C7" }}>
+                  {c.status === "assinado" ? (c.signature?.provider === "zapsign" ? "assinado (certificado)" : "assinado") : c.certified ? "aguardando ZapSign" : "aguardando assinatura"}
+                </span>
+                {c.status !== "assinado" && !c.certified && (
+                  <button data-testid={`certified-send-${c.id}`} onClick={() => sendCertified(c.id)} className="text-xs inline-flex items-center gap-1 text-[#20B486] hover:underline font-semibold">
+                    <ShieldCheck className="h-3.5 w-3.5" /> Assinatura certificada
+                  </button>
+                )}
+                {c.certified && c.status !== "assinado" && (
+                  <button data-testid={`certified-refresh-${c.id}`} onClick={() => refreshCertified(c.id)} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] hover:underline font-semibold">
+                    <RefreshCw className="h-3.5 w-3.5" /> Atualizar
+                  </button>
                 )}
               </div>
             </div>
@@ -714,7 +763,7 @@ function BenefitsTab() {
   const [cards, setCards] = useState([]);
   const [orders, setOrders] = useState([]);
   const [apiKey, setApiKey] = useState("");
-  const [f, setF] = useState({ employee_id: "", provider: "caju", cats: {} });
+  const [f, setF] = useState({ employee_id: "", provider: "caju", cats: {}, copart: "" });
   const [loading, setLoading] = useState(false);
 
   const load = () => {
@@ -734,9 +783,9 @@ function BenefitsTab() {
     const categories = Object.fromEntries(Object.entries(f.cats).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)]));
     if (!Object.keys(categories).length) return toast.error("Informe ao menos um valor");
     try {
-      await api.post("/benefits/assign", { employee_id: f.employee_id, provider: f.provider, categories });
+      await api.post("/benefits/assign", { employee_id: f.employee_id, provider: f.provider, categories, coparticipation_pct: Number(f.copart || 0) });
       toast.success("Benefício atribuído");
-      setF({ ...f, cats: {} });
+      setF({ ...f, cats: {}, copart: "" });
       load();
     } catch (e) { toast.error(e.response?.data?.detail || "Erro"); }
   };
@@ -782,6 +831,10 @@ function BenefitsTab() {
                 <Input data-testid={`benefit-cat-${c}`} type="number" value={f.cats[c] || ""} onChange={(e) => setF({ ...f, cats: { ...f.cats, [c]: e.target.value } })} />
               </div>
             ))}
+          </div>
+          <div>
+            <label className="text-xs text-[#667085]">Coparticipação do funcionário (%) — descontada na folha mensal (não incide sobre VT)</label>
+            <Input data-testid="benefit-copart" type="number" placeholder="0" value={f.copart} onChange={(e) => setF({ ...f, copart: e.target.value })} />
           </div>
           <Btn data-testid="benefit-assign" onClick={assign} variant="accent">Atribuir cartão</Btn>
         </div>

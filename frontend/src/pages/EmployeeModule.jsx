@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, brl, fileToBase64 } from "@/lib/api";
+import { api, brl, fileToBase64, downloadFile } from "@/lib/api";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import CameraCapture from "@/components/CameraCapture";
 import { toast } from "sonner";
-import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2, ScanFace, Sparkles, ShieldCheck, CreditCard, Plane, Star, Target, Send } from "lucide-react";
+import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2, ScanFace, Sparkles, ShieldCheck, CreditCard, Plane, Star, Target, Send, Download, RefreshCw, PenLine } from "lucide-react";
 
 const TABS = [
   { id: "ponto", label: "Ponto" },
@@ -78,6 +78,16 @@ function EmpDevTab() {
       toast.success("Contrato assinado eletronicamente");
       api.get("/contracts/me").then((r) => setContracts(r.data.contracts));
     } catch (e) { toast.error(e.response?.data?.detail || "Erro ao assinar"); }
+  };
+
+  const refreshContract = async (id) => {
+    try {
+      const r = await api.get(`/contracts/${id}/refresh`);
+      const c = r.data.contract;
+      if (c.status === "assinado") toast.success("Contrato assinado com validade jurídica!");
+      else toast.info("Ainda aguardando a assinatura na ZapSign.");
+      api.get("/contracts/me").then((r) => setContracts(r.data.contracts));
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro ao atualizar"); }
   };
 
   const submit = async () => {
@@ -158,11 +168,20 @@ function EmpDevTab() {
             <div key={c.id} className="rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-[#173B67] text-sm">{c.title}</span>
-                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: c.status === "assinado" ? "#20B48620" : "#7257C720", color: c.status === "assinado" ? "#20B486" : "#7257C7" }}>{c.status === "assinado" ? "assinado" : "aguardando assinatura"}</span>
+                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: c.status === "assinado" ? "#20B48620" : "#7257C720", color: c.status === "assinado" ? "#20B486" : "#7257C7" }}>{c.status === "assinado" ? "assinado" : (c.certified ? "assinatura certificada" : "aguardando assinatura")}</span>
               </div>
               <pre className="mt-2 text-xs text-[#263238] whitespace-pre-wrap font-sans bg-slate-50 rounded-lg p-3 max-h-40 overflow-auto">{c.body}</pre>
               {c.status === "assinado" ? (
-                <p className="mt-2 text-xs text-[#20B486]">Assinado por {c.signature?.signed_by} em {new Date(c.signature?.signed_at).toLocaleString("pt-BR")} · hash {c.signature?.hash?.slice(0,10)}</p>
+                <p className="mt-2 text-xs text-[#20B486]">
+                  {c.signature?.provider === "zapsign"
+                    ? <>Assinado com validade jurídica (ZapSign) por {c.signature?.signed_by} em {c.signature?.signed_at ? new Date(c.signature.signed_at).toLocaleString("pt-BR") : "-"} · <ShieldCheck className="inline h-3 w-3" /> certificado</>
+                    : <>Assinado por {c.signature?.signed_by} em {c.signature?.signed_at ? new Date(c.signature.signed_at).toLocaleString("pt-BR") : "-"} · hash {c.signature?.hash?.slice(0,10)}</>}
+                </p>
+              ) : c.certified && c.sign_url ? (
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <Btn data-testid={`certified-sign-${c.id}`} onClick={() => window.open(c.sign_url, "_blank")} variant="accent"><PenLine className="h-4 w-4" /> Assinar com validade jurídica (ZapSign)</Btn>
+                  <Btn data-testid={`refresh-contract-${c.id}`} onClick={() => refreshContract(c.id)} variant="ghost"><RefreshCw className="h-4 w-4" /> Atualizar status</Btn>
+                </div>
               ) : (
                 <Btn data-testid={`sign-contract-${c.id}`} onClick={() => signContract(c.id)} variant="accent" className="mt-2"><Send className="h-4 w-4" /> Assinar eletronicamente</Btn>
               )}
@@ -344,13 +363,18 @@ function PontoTab() {
 function HoleriteTab() {
   const [hols, setHols] = useState([]);
   useEffect(() => { api.get("/holerite/me").then((r) => setHols(r.data.holerites)); }, []);
+  const baixar = async (h) => {
+    try {
+      await downloadFile(`/holerite/${h.id}/pdf`, `recibo_${(h.reference || "").replace(/\W+/g, "_")}.pdf`);
+    } catch (e) { toast.error("Erro ao gerar PDF"); }
+  };
   return (
     <div className="max-w-2xl space-y-3" data-testid="holerite-tab">
       {hols.length === 0 && <p className="text-sm text-[#667085]">Nenhum holerite disponível.</p>}
       {hols.map((h, i) => (
         <Card key={i}>
           <div className="flex items-center justify-between">
-            <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><FileText className="h-5 w-5" /> Holerite {h.reference}</h3>
+            <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><FileText className="h-5 w-5" /> {h.type === "decimo" ? "13º Salário" : h.type === "ferias" ? "Férias" : "Holerite"} {h.reference}</h3>
             <span className="font-display font-extrabold text-[#20B486]">{brl(h.net)}</span>
           </div>
           <div className="mt-2 grid grid-cols-3 text-sm">
@@ -370,6 +394,9 @@ function HoleriteTab() {
               ))}
             </div>
           )}
+          <div className="mt-3 flex justify-end">
+            <Btn data-testid={`download-holerite-${h.id}`} onClick={() => baixar(h)} variant="ghost"><Download className="h-4 w-4" /> Baixar PDF</Btn>
+          </div>
         </Card>
       ))}
     </div>

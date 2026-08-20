@@ -22,6 +22,11 @@ import bcrypt
 import jwt
 import secrets
 import stripe
+import io
+from reportlab.lib.pagesizes import A4
+from reportlab.lib.units import mm
+from reportlab.lib import colors
+from reportlab.pdfgen import canvas as pdf_canvas
 
 # ---- Config ----
 mongo_url = os.environ['MONGO_URL']
@@ -31,6 +36,10 @@ db = client[os.environ['DB_NAME']]
 stripe.api_key = os.environ.get("STRIPE_SECRET_KEY") or "sk_test_emergent"
 STRIPE_WEBHOOK_SECRET = os.environ.get("STRIPE_WEBHOOK_SECRET", "")
 EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
+
+ZAPSIGN_API_BASE = os.environ.get("ZAPSIGN_API_BASE", "https://sandbox.api.zapsign.com.br/api/v1").rstrip("/")
+ZAPSIGN_API_TOKEN = os.environ.get("ZAPSIGN_API_TOKEN", "")
+ZAPSIGN_WEBHOOK_SECRET = os.environ.get("ZAPSIGN_WEBHOOK_SECRET", "")
 
 JWT_ALGORITHM = "HS256"
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
@@ -1140,11 +1149,13 @@ def calc_irrf(base: float) -> float:
     return 0.0
 
 
-def compute_payroll(gross: float, vt_benefit: float, other_deductions: float):
+def compute_payroll(gross: float, vt_benefit: float, other_deductions: float, extra_deductions=None):
+    extra_deductions = extra_deductions or []
     inss = calc_inss(gross)
     irrf = calc_irrf(gross - inss)
     vt_desc = round(min(gross * 0.06, vt_benefit), 2) if vt_benefit else 0.0
-    net = round(gross - inss - irrf - vt_desc - other_deductions, 2)
+    extra_total = round(sum(float(d.get("value", 0) or 0) for d in extra_deductions), 2)
+    net = round(gross - inss - irrf - vt_desc - other_deductions - extra_total, 2)
     items = [
         {"label": "Salário base", "type": "provento", "value": round(gross, 2)},
         {"label": "INSS", "type": "desconto", "value": inss},
@@ -1152,10 +1163,34 @@ def compute_payroll(gross: float, vt_benefit: float, other_deductions: float):
     ]
     if vt_desc:
         items.append({"label": "Vale-transporte (6%)", "type": "desconto", "value": vt_desc})
+    for d in extra_deductions:
+        if float(d.get("value", 0) or 0) > 0:
+            items.append({"label": d["label"], "type": "desconto", "value": round(float(d["value"]), 2)})
     if other_deductions:
         items.append({"label": "Outros descontos", "type": "desconto", "value": round(other_deductions, 2)})
     return {"gross": round(gross, 2), "inss": inss, "irrf": irrf, "vt_discount": vt_desc,
-            "other_deductions": round(other_deductions, 2), "net": net, "items": items}
+            "extra_deductions": extra_total, "other_deductions": round(other_deductions, 2),
+            "net": net, "items": items}
+
+
+def _atestado_days(at: dict) -> int:
+    """Nº de dias de um atestado (IA -> datas -> 1)."""
+    ai = at.get("ai_analysis") or {}
+    try:
+        d = int(ai.get("days") or 0)
+        if d > 0:
+            return d
+    except (TypeError, ValueError):
+        pass
+    sd, ed = at.get("start_date", ""), at.get("end_date", "")
+    try:
+        if sd and ed:
+            s = datetime.fromisoformat(sd)
+            e = datetime.fromisoformat(ed)
+            return max((e - s).days + 1, 1)
+    except ValueError:
+        pass
+    return 1
 
 
 class HoleriteInput(BaseModel):
@@ -1170,25 +1205,171 @@ async def create_holerite(data: HoleriteInput, user: dict = Depends(require_role
     emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
     if not emp:
         raise HTTPException(404, "Funcionário não encontrado")
+    # Benefícios: VT (6%) + coparticipação do funcionário nos demais cartões
     vt_benefit = 0.0
+    copart_total = 0.0
     async for card in db.benefit_cards.find({"employee_id": data.employee_id, "company_id": user["id"]}):
-        vt_benefit += float(card.get("categories", {}).get("VT", 0) or 0)
-    payroll = compute_payroll(data.gross, vt_benefit, data.other_deductions)
+        cats = card.get("categories", {}) or {}
+        vt_benefit += float(cats.get("VT", 0) or 0)
+        pct = float(card.get("coparticipation_pct", 0) or 0)
+        if pct > 0:
+            base = sum(float(v or 0) for k, v in cats.items() if k != "VT")
+            copart_total += base * pct / 100.0
+    copart_total = round(copart_total, 2)
+    # Faltas não abonadas (atestados rejeitados ainda não descontados em folha)
+    absence_days = 0
+    absence_ids = []
+    async for at in db.atestados.find({"employee_id": data.employee_id, "company_id": user["id"],
+                                       "status": "rejeitado", "payroll_deducted": {"$ne": True}}):
+        absence_days += _atestado_days(at)
+        absence_ids.append(at["id"])
+    absence_value = round(data.gross / 30 * absence_days, 2) if absence_days else 0.0
+    extra = []
+    if copart_total > 0:
+        extra.append({"label": "Coparticipação em benefícios", "value": copart_total})
+    if absence_value > 0:
+        extra.append({"label": f"Faltas não abonadas ({absence_days}d)", "value": absence_value})
+    payroll = compute_payroll(data.gross, vt_benefit, data.other_deductions, extra)
     doc = {"id": str(uuid.uuid4()), "employee_id": data.employee_id, "company_id": user["id"],
-           "reference": data.reference, "gross": payroll["gross"],
-           "deductions": round(payroll["inss"] + payroll["irrf"] + payroll["vt_discount"] + payroll["other_deductions"], 2),
+           "reference": data.reference, "type": "mensal", "gross": payroll["gross"],
+           "deductions": round(payroll["inss"] + payroll["irrf"] + payroll["vt_discount"]
+                               + payroll["extra_deductions"] + payroll["other_deductions"], 2),
            "net": payroll["net"], "inss": payroll["inss"], "irrf": payroll["irrf"],
-           "vt_discount": payroll["vt_discount"], "items": payroll["items"],
+           "vt_discount": payroll["vt_discount"], "coparticipation": copart_total,
+           "absence_days": absence_days, "absence_value": absence_value, "items": payroll["items"],
            "created_at": datetime.now(timezone.utc).isoformat()}
     await db.holerites.insert_one(dict(doc))
     doc.pop("_id", None)
-    return {"message": "Holerite gerado com cálculo automático (INSS, IRRF, VT)", "holerite": doc}
+    if absence_ids:
+        await db.atestados.update_many({"id": {"$in": absence_ids}},
+                                       {"$set": {"payroll_deducted": True}})
+    return {"message": "Holerite gerado com cálculo automático (INSS, IRRF, VT, benefícios e faltas)",
+            "holerite": doc}
 
 
 @api_router.get("/holerite/me")
 async def my_holerites(user: dict = Depends(require_role("employee"))):
     recs = await db.holerites.find({"employee_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
     return {"holerites": recs}
+
+
+def _fmt_brl(v) -> str:
+    try:
+        s = f"{float(v):,.2f}"
+    except (TypeError, ValueError):
+        return "R$ 0,00"
+    s = s.replace(",", "X").replace(".", ",").replace("X", ".")
+    return f"R$ {s}"
+
+
+def build_recibo_pdf(company_name: str, employee: dict, holerite: dict) -> bytes:
+    buf = io.BytesIO()
+    c = pdf_canvas.Canvas(buf, pagesize=A4)
+    W, H = A4
+    left, right = 20 * mm, W - 20 * mm
+    NAVY, GREEN, GREY = colors.HexColor("#173B67"), colors.HexColor("#20B486"), colors.HexColor("#64748b")
+
+    tipo_map = {"decimo": "Recibo de 13º Salário", "ferias": "Recibo de Férias"}
+    titulo = tipo_map.get(holerite.get("type", "mensal"), "Holerite / Recibo de Pagamento")
+
+    # Cabeçalho
+    c.setFillColor(NAVY)
+    c.rect(0, H - 32 * mm, W, 32 * mm, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 18)
+    c.drawString(left, H - 18 * mm, "Nexo Pessoas")
+    c.setFont("Helvetica", 11)
+    c.drawString(left, H - 25 * mm, titulo)
+    c.setFont("Helvetica", 9)
+    c.drawRightString(right, H - 25 * mm, f"Emitido em {datetime.now(timezone.utc).strftime('%d/%m/%Y')}")
+
+    y = H - 45 * mm
+    c.setFillColor(colors.black)
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(left, y, "Empresa:")
+    c.setFont("Helvetica", 10)
+    c.drawString(left + 25 * mm, y, str(company_name or "-"))
+    y -= 6 * mm
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(left, y, "Funcionário:")
+    c.setFont("Helvetica", 10)
+    c.drawString(left + 25 * mm, y, f"{employee.get('name', '-')}  ({employee.get('email', '')})")
+    y -= 6 * mm
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(left, y, "Referência:")
+    c.setFont("Helvetica", 10)
+    c.drawString(left + 25 * mm, y, str(holerite.get("reference", "-")))
+
+    # Tabela de itens
+    y -= 12 * mm
+    c.setFillColor(NAVY)
+    c.rect(left, y - 2 * mm, right - left, 8 * mm, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 9)
+    c.drawString(left + 3 * mm, y, "Descrição")
+    c.drawString(left + 105 * mm, y, "Tipo")
+    c.drawRightString(right - 3 * mm, y, "Valor")
+    y -= 8 * mm
+
+    c.setFont("Helvetica", 9)
+    for it in holerite.get("items", []):
+        if it.get("type") == "info":
+            continue
+        c.setFillColor(colors.black)
+        c.drawString(left + 3 * mm, y, str(it.get("label", "")))
+        tipo = it.get("type", "")
+        c.setFillColor(GREEN if tipo == "provento" else colors.HexColor("#dc2626"))
+        c.drawString(left + 105 * mm, y, "Provento" if tipo == "provento" else "Desconto")
+        c.setFillColor(colors.black)
+        c.drawRightString(right - 3 * mm, y, _fmt_brl(it.get("value", 0)))
+        y -= 6 * mm
+        if y < 45 * mm:
+            c.showPage()
+            y = H - 30 * mm
+
+    # Totais
+    y -= 4 * mm
+    c.setStrokeColor(GREY)
+    c.line(left, y, right, y)
+    y -= 8 * mm
+    c.setFont("Helvetica", 10)
+    c.drawString(left + 3 * mm, y, "Total de proventos (bruto)")
+    c.drawRightString(right - 3 * mm, y, _fmt_brl(holerite.get("gross", 0)))
+    y -= 6 * mm
+    c.drawString(left + 3 * mm, y, "Total de descontos")
+    c.drawRightString(right - 3 * mm, y, _fmt_brl(holerite.get("deductions", 0)))
+    y -= 9 * mm
+    c.setFillColor(GREEN)
+    c.rect(left, y - 2 * mm, right - left, 9 * mm, fill=1, stroke=0)
+    c.setFillColor(colors.white)
+    c.setFont("Helvetica-Bold", 12)
+    c.drawString(left + 3 * mm, y, "LÍQUIDO A RECEBER")
+    c.drawRightString(right - 3 * mm, y, _fmt_brl(holerite.get("net", 0)))
+
+    c.setFillColor(GREY)
+    c.setFont("Helvetica", 7)
+    c.drawCentredString(W / 2, 15 * mm, "Documento gerado eletronicamente por Nexo Pessoas — este recibo não substitui documentos oficiais de RH/contabilidade.")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@api_router.get("/holerite/{holerite_id}/pdf")
+async def holerite_pdf(holerite_id: str, user: dict = Depends(get_current_user)):
+    h = await db.holerites.find_one({"id": holerite_id}, {"_id": 0})
+    if not h:
+        raise HTTPException(404, "Holerite não encontrado")
+    if user["role"] == "employee" and h.get("employee_id") != user["id"]:
+        raise HTTPException(403, "Acesso negado")
+    if user["role"] == "company" and h.get("company_id") != user["id"]:
+        raise HTTPException(403, "Acesso negado")
+    emp = await db.users.find_one({"_id": ObjectId(h["employee_id"])})
+    company = await db.users.find_one({"_id": ObjectId(h["company_id"])})
+    pdf = build_recibo_pdf(company.get("name") if company else "", emp or {}, h)
+    fname = f"recibo_{h.get('type', 'mensal')}_{holerite_id[:8]}.pdf"
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
 
 
 # ================= ATESTADO =================
@@ -1364,6 +1545,7 @@ class BenefitAssign(BaseModel):
     employee_id: str
     provider: str
     categories: dict  # {"VR": 800.0, "VT": 250.0}
+    coparticipation_pct: float = 0  # % de coparticipação do funcionário (descontado na folha)
 
 
 @api_router.get("/benefits/providers")
@@ -1381,16 +1563,19 @@ async def benefits_assign(data: BenefitAssign, user: dict = Depends(require_role
     if not emp:
         raise HTTPException(404, "Funcionário não encontrado")
     categories = {k: float(v) for k, v in data.categories.items() if float(v or 0) > 0}
+    copart = round(float(data.coparticipation_pct or 0), 2)
     existing = await db.benefit_cards.find_one({"company_id": user["id"], "employee_id": data.employee_id, "provider": data.provider})
     if existing:
-        await db.benefit_cards.update_one({"id": existing["id"]}, {"$set": {"categories": categories}})
+        await db.benefit_cards.update_one({"id": existing["id"]},
+            {"$set": {"categories": categories, "coparticipation_pct": copart}})
         card = await db.benefit_cards.find_one({"id": existing["id"]}, {"_id": 0})
     else:
         issued = provider_issue_card(data.provider, data.employee_id)
         card = {"id": str(uuid.uuid4()), "company_id": user["id"], "employee_id": data.employee_id,
                 "employee_name": emp.get("name"), "provider": data.provider,
                 "card_number_masked": issued["card_number_masked"], "provider_ref": issued["provider_ref"],
-                "categories": categories, "balances": {k: 0.0 for k in categories},
+                "categories": categories, "coparticipation_pct": copart,
+                "balances": {k: 0.0 for k in categories},
                 "status": "ativo", "mode": issued["mode"], "created_at": datetime.now(timezone.utc).isoformat()}
         await db.benefit_cards.insert_one(dict(card))
         card.pop("_id", None)
@@ -1612,6 +1797,147 @@ async def sign_contract(cid: str, request: Request, user: dict = Depends(require
                  "hash": secrets.token_hex(16)}
     await db.contracts.update_one({"id": cid}, {"$set": {"status": "assinado", "signature": signature}})
     return {"message": "Contrato assinado eletronicamente", "signature": signature}
+
+
+# ---- Assinatura certificada (ZapSign) ----
+def zapsign_enabled() -> bool:
+    return bool(ZAPSIGN_API_TOKEN)
+
+
+def _zs_headers():
+    return {"Authorization": f"Bearer {ZAPSIGN_API_TOKEN}", "Content-Type": "application/json"}
+
+
+def build_contract_pdf(title: str, body: str) -> bytes:
+    buf = io.BytesIO()
+    c = pdf_canvas.Canvas(buf, pagesize=A4)
+    W, H = A4
+    left = 20 * mm
+    y = H - 25 * mm
+    c.setFont("Helvetica-Bold", 13)
+    c.drawString(left, y, title[:80])
+    y -= 10 * mm
+    c.setFont("Helvetica", 10)
+    for raw in body.splitlines():
+        for chunk in [raw[i:i + 105] for i in range(0, max(len(raw), 1), 105)]:
+            if y < 20 * mm:
+                c.showPage()
+                y = H - 25 * mm
+                c.setFont("Helvetica", 10)
+            c.drawString(left, y, chunk)
+            y -= 6 * mm
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+def zapsign_create_doc(name, pdf_bytes, signer_name, signer_email, external_id, redirect_link):
+    payload = {
+        "name": name[:255],
+        "base64_pdf": base64.b64encode(pdf_bytes).decode("ascii"),
+        "lang": "pt-br",
+        "external_id": external_id,
+        "disable_signer_emails": False,
+        "signers": [{
+            "name": signer_name,
+            "email": signer_email,
+            "lock_name": True,
+            "lock_email": True,
+            "external_id": external_id,
+            "redirect_link": redirect_link,
+        }],
+    }
+    resp = requests.post(f"{ZAPSIGN_API_BASE}/docs/", json=payload, headers=_zs_headers(), timeout=45)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def zapsign_get_doc(token: str):
+    resp = requests.get(f"{ZAPSIGN_API_BASE}/docs/{token}/", headers=_zs_headers(), timeout=30)
+    resp.raise_for_status()
+    return resp.json()
+
+
+async def _apply_zapsign_status(contract: dict, zdoc: dict):
+    status = zdoc.get("status")
+    update = {"zapsign_status": status, "updated_at": datetime.now(timezone.utc).isoformat()}
+    if status == "signed":
+        signer = (zdoc.get("signers") or [{}])[0]
+        update["status"] = "assinado"
+        update["signature"] = {
+            "provider": "zapsign", "certified": True,
+            "signed_by": signer.get("name") or contract.get("employee_name"),
+            "email": signer.get("email"),
+            "doc_token": zdoc.get("token"),
+            "signed_file": zdoc.get("signed_file"),
+            "signed_at": datetime.now(timezone.utc).isoformat(),
+        }
+    await db.contracts.update_one({"id": contract["id"]}, {"$set": update})
+
+
+@api_router.post("/company/contracts/{cid}/certified")
+async def send_contract_certified(cid: str, user: dict = Depends(require_role("company"))):
+    c = await db.contracts.find_one({"id": cid, "company_id": user["id"]})
+    if not c:
+        raise HTTPException(404, "Contrato não encontrado")
+    if not zapsign_enabled():
+        raise HTTPException(400, "Assinatura certificada indisponível: configure ZAPSIGN_API_TOKEN no .env do backend para ativar a validade jurídica (ZapSign).")
+    if c.get("zapsign_doc_token"):
+        raise HTTPException(400, "Contrato já enviado para assinatura certificada")
+    emp = await db.users.find_one({"_id": ObjectId(c["employee_id"])})
+    if not emp or not emp.get("email"):
+        raise HTTPException(400, "Funcionário sem e-mail para envio")
+    pdf = build_contract_pdf(c.get("title", "Contrato"), c.get("body", ""))
+    redirect = f"{FRONTEND_URL}/dashboard"
+    try:
+        zdoc = zapsign_create_doc(c.get("title", "Contrato"), pdf, emp.get("name"), emp["email"], cid, redirect)
+    except Exception as e:
+        logging.exception("zapsign create failed")
+        raise HTTPException(502, f"Falha ao criar documento na ZapSign: {e}")
+    signer = (zdoc.get("signers") or [{}])[0]
+    upd = {"zapsign_doc_token": zdoc.get("token"), "sign_url": signer.get("sign_url"),
+           "certified": True, "zapsign_status": zdoc.get("status", "pending"),
+           "status": "aguardando_assinatura_certificada",
+           "updated_at": datetime.now(timezone.utc).isoformat()}
+    await db.contracts.update_one({"id": cid}, {"$set": upd})
+    doc = await db.contracts.find_one({"id": cid}, {"_id": 0})
+    return {"message": "Contrato enviado para assinatura certificada (ZapSign)", "contract": doc}
+
+
+@api_router.get("/contracts/{cid}/refresh")
+async def refresh_contract(cid: str, user: dict = Depends(get_current_user)):
+    q = {"id": cid}
+    if user["role"] == "employee":
+        q["employee_id"] = user["id"]
+    elif user["role"] == "company":
+        q["company_id"] = user["id"]
+    c = await db.contracts.find_one(q)
+    if not c:
+        raise HTTPException(404, "Contrato não encontrado")
+    if c.get("zapsign_doc_token") and zapsign_enabled():
+        try:
+            zdoc = zapsign_get_doc(c["zapsign_doc_token"])
+            await _apply_zapsign_status(c, zdoc)
+        except Exception:
+            logging.exception("zapsign refresh failed")
+    doc = await db.contracts.find_one({"id": cid}, {"_id": 0})
+    return {"contract": doc}
+
+
+@api_router.post("/webhooks/zapsign")
+async def zapsign_webhook(request: Request):
+    supplied = request.headers.get("x-zapsign-webhook-secret", "")
+    if not ZAPSIGN_WEBHOOK_SECRET or not secrets.compare_digest(supplied, ZAPSIGN_WEBHOOK_SECRET):
+        raise HTTPException(401, "invalid webhook secret")
+    event = await request.json()
+    token = event.get("token")
+    if not token:
+        return {"ok": True}
+    c = await db.contracts.find_one({"zapsign_doc_token": token})
+    if not c:
+        return {"ok": True}
+    await _apply_zapsign_status(c, event)
+    return {"ok": True}
 
 
 # ================= PAYMENTS =================
