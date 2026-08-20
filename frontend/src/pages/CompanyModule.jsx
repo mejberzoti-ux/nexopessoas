@@ -4,7 +4,7 @@ import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import { toast } from "sonner";
-import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus, Cake, Plane, ShieldCheck, Download, RefreshCw, MailCheck, Upload, ClipboardCheck } from "lucide-react";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus, Cake, Plane, ShieldCheck, Download, RefreshCw, MailCheck, Upload, ClipboardCheck, Stethoscope, CalendarClock } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 
 const TABS = [
@@ -15,6 +15,7 @@ const TABS = [
   { id: "dev", label: "Desenvolvimento" },
   { id: "benefits", label: "Benefícios" },
   { id: "atestados", label: "Atestados" },
+  { id: "exames", label: "Exames ASO" },
   { id: "feed", label: "Feed" },
 ];
 
@@ -38,6 +39,8 @@ function JobsTab() {
   const [creating, setCreating] = useState(false);
   const [depts, setDepts] = useState([]);
   const [applicants, setApplicants] = useState(null);
+  const [asoFor, setAsoFor] = useState(null);
+  const [asoForm, setAsoForm] = useState({ exam_type: "admissional", clinic_name: "", clinic_address: "", scheduled_at: "", notes: "" });
   const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" });
 
   const load = useCallback(() => api.get("/jobs").then((r) => setJobs(r.data.jobs)), []);
@@ -95,6 +98,18 @@ function JobsTab() {
       if (selected) viewApplicants(selected);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Erro ao decidir");
+    }
+  };
+
+  const scheduleAso = async (personId) => {
+    if (!asoForm.clinic_name.trim() || !asoForm.scheduled_at) return toast.error("Informe a clínica e a data/hora");
+    try {
+      await api.post("/company/aso", { person_id: personId, ...asoForm });
+      toast.success("Exame ASO agendado — guia enviada ao candidato");
+      setAsoFor(null);
+      setAsoForm({ exam_type: "admissional", clinic_name: "", clinic_address: "", scheduled_at: "", notes: "" });
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Erro ao agendar ASO");
     }
   };
 
@@ -235,7 +250,27 @@ function JobsTab() {
                         <button data-testid={`approve-${a.id}`} onClick={() => decideApp(a.id, "aprovado")} className="text-xs inline-flex items-center gap-1 text-[#20B486] font-semibold hover:underline"><Check className="h-3.5 w-3.5" /> Aprovar</button>
                         <button data-testid={`interview-${a.id}`} onClick={() => decideApp(a.id, "entrevista")} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] font-semibold hover:underline"><Users className="h-3.5 w-3.5" /> Entrevista</button>
                         <button data-testid={`reject-${a.id}`} onClick={() => decideApp(a.id, "reprovado")} className="text-xs inline-flex items-center gap-1 text-[#E9826E] font-semibold hover:underline"><X className="h-3.5 w-3.5" /> Reprovar</button>
+                        <button data-testid={`aso-open-${a.id}`} onClick={() => setAsoFor(asoFor === a.id ? null : a.id)} className="text-xs inline-flex items-center gap-1 text-[#7257C7] font-semibold hover:underline"><Stethoscope className="h-3.5 w-3.5" /> Agendar ASO</button>
                       </div>
+                      {asoFor === a.id && (
+                        <div data-testid={`aso-form-${a.id}`} className="mt-3 rounded-xl bg-[#7257C7]/5 border border-[#7257C7]/20 p-3 space-y-2">
+                          <p className="text-xs font-semibold text-[#7257C7]">Agendar exame ocupacional (ASO)</p>
+                          <select data-testid="aso-type" className="w-full rounded-lg border border-slate-200 px-2 py-2 text-sm" value={asoForm.exam_type} onChange={(e) => setAsoForm({ ...asoForm, exam_type: e.target.value })}>
+                            <option value="admissional">Admissional</option>
+                            <option value="periodico">Periódico</option>
+                            <option value="demissional">Demissional</option>
+                            <option value="retorno">Retorno ao trabalho</option>
+                            <option value="mudanca_funcao">Mudança de função</option>
+                          </select>
+                          <Input data-testid="aso-clinic" placeholder="Clínica / laboratório" value={asoForm.clinic_name} onChange={(e) => setAsoForm({ ...asoForm, clinic_name: e.target.value })} />
+                          <Input data-testid="aso-address" placeholder="Endereço (opcional)" value={asoForm.clinic_address} onChange={(e) => setAsoForm({ ...asoForm, clinic_address: e.target.value })} />
+                          <Input data-testid="aso-datetime" type="datetime-local" value={asoForm.scheduled_at} onChange={(e) => setAsoForm({ ...asoForm, scheduled_at: e.target.value })} />
+                          <div className="flex gap-2">
+                            <Btn data-testid={`aso-submit-${a.id}`} onClick={() => scheduleAso(a.candidate_id)} variant="purple" className="!py-1.5"><Stethoscope className="h-4 w-4" /> Agendar e enviar guia</Btn>
+                            <Btn onClick={() => setAsoFor(null)} variant="ghost" className="!py-1.5">Cancelar</Btn>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1069,6 +1104,67 @@ function BenefitsTab() {
   );
 }
 
+const ASO_LABELS = { admissional: "Admissional", periodico: "Periódico", demissional: "Demissional", retorno: "Retorno ao trabalho", mudanca_funcao: "Mudança de função" };
+
+function ASOAdminTab() {
+  const [exams, setExams] = useState([]);
+  const load = useCallback(() => api.get("/company/aso").then((r) => setExams(r.data.exams)).catch(() => {}), []);
+  useEffect(() => { load(); }, [load]);
+
+  const setResult = async (id, result) => {
+    try {
+      await api.post(`/company/aso/${id}/result`, { status: "realizado", result });
+      toast.success(`Resultado registrado: ${result.replace("_", " ")}`);
+      load();
+    } catch (e) { toast.error("Erro ao registrar resultado"); }
+  };
+  const cancelExam = async (id) => {
+    try {
+      await api.post(`/company/aso/${id}/result`, { status: "cancelado", result: "" });
+      toast.success("Exame cancelado");
+      load();
+    } catch (e) { toast.error("Erro ao cancelar"); }
+  };
+  const baixar = async (id) => {
+    try { await downloadFile(`/aso/${id}/pdf`, `guia_aso_${id.slice(0, 8)}.pdf`); }
+    catch (e) { toast.error("Erro ao baixar a guia"); }
+  };
+
+  const fmtDate = (iso) => { try { return new Date(iso).toLocaleString("pt-BR"); } catch { return iso; } };
+  const stColor = (s) => (s === "realizado" ? "#20B486" : s === "cancelado" ? "#E9826E" : "#7257C7");
+
+  return (
+    <div className="max-w-4xl space-y-3" data-testid="aso-admin-tab">
+      <p className="text-sm text-[#667085]">Exames ocupacionais (ASO) agendados. Registre o resultado quando o colaborador realizar o exame. Agende novos exames no painel de candidaturas (aba Vagas &amp; IA).</p>
+      {exams.length === 0 && <p className="text-sm text-[#667085]">Nenhum exame ASO agendado ainda.</p>}
+      {exams.map((e) => (
+        <Card key={e.id} data-testid={`aso-admin-${e.id}`}>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><Stethoscope className="h-5 w-5 text-[#7257C7]" /> {e.person_name} — ASO {ASO_LABELS[e.exam_type] || e.exam_type}</h3>
+              <p className="text-sm text-[#263238] mt-1 flex items-center gap-1.5"><CalendarClock className="h-4 w-4 text-[#2C75B9]" /> {fmtDate(e.scheduled_at)}</p>
+              <p className="text-sm text-[#667085]">{e.clinic_name}{e.clinic_address ? ` · ${e.clinic_address}` : ""}</p>
+              {e.result && <p className="text-sm mt-1 font-semibold" style={{ color: stColor(e.status) }}>Resultado: {e.result.replace("_", " ")}</p>}
+            </div>
+            <span className="text-xs rounded-full px-2 py-0.5 font-semibold whitespace-nowrap" style={{ backgroundColor: `${stColor(e.status)}20`, color: stColor(e.status) }}>{e.status}</span>
+          </div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Btn data-testid={`aso-guia-${e.id}`} onClick={() => baixar(e.id)} variant="ghost" className="!py-1.5"><Download className="h-4 w-4" /> Guia</Btn>
+            {e.status === "agendado" && (
+              <>
+                <button data-testid={`aso-apto-${e.id}`} onClick={() => setResult(e.id, "apto")} className="text-xs inline-flex items-center gap-1 text-[#20B486] font-semibold hover:underline"><Check className="h-3.5 w-3.5" /> Apto</button>
+                <button data-testid={`aso-restricao-${e.id}`} onClick={() => setResult(e.id, "apto_com_restricao")} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] font-semibold hover:underline">Apto c/ restrição</button>
+                <button data-testid={`aso-inapto-${e.id}`} onClick={() => setResult(e.id, "inapto")} className="text-xs inline-flex items-center gap-1 text-[#E9826E] font-semibold hover:underline"><X className="h-3.5 w-3.5" /> Inapto</button>
+                <button data-testid={`aso-cancel-${e.id}`} onClick={() => cancelExam(e.id)} className="text-xs inline-flex items-center gap-1 text-[#667085] font-semibold hover:underline">Cancelar</button>
+              </>
+            )}
+          </div>
+        </Card>
+      ))}
+    </div>
+  );
+}
+
 export default function CompanyModule() {
   const [tab, setTab] = useState("jobs");
   const { user } = useAuth();
@@ -1088,6 +1184,7 @@ export default function CompanyModule() {
       {tab === "dev" && <DevelopmentTab />}
       {tab === "benefits" && <BenefitsTab />}
       {tab === "atestados" && <AtestadosTab />}
+      {tab === "exames" && <ASOAdminTab />}
       {tab === "feed" && <Feed canPost={true} />}
     </ModuleShell>
   );

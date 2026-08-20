@@ -1,13 +1,14 @@
 import { useEffect, useState, useCallback } from "react";
-import { api, listFromCsv, linesToList, fileToBase64 } from "@/lib/api";
+import { api, listFromCsv, linesToList, fileToBase64, downloadFile } from "@/lib/api";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import { toast } from "sonner";
-import { Save, MapPin, Briefcase, Check, Loader2, Sparkles, Gamepad2, Trophy, ArrowRight, Upload, Linkedin, ShieldCheck } from "lucide-react";
+import { Save, MapPin, Briefcase, Check, Loader2, Sparkles, Gamepad2, Trophy, ArrowRight, Upload, Linkedin, ShieldCheck, Stethoscope, Download, CalendarClock } from "lucide-react";
 
 const TABS = [
   { id: "resume", label: "Meu Currículo" },
   { id: "games", label: "Jogos" },
   { id: "jobs", label: "Vagas" },
+  { id: "exames", label: "Exames" },
 ];
 
 function ResumeTab() {
@@ -200,7 +201,49 @@ export default function CandidateModule() {
       {tab === "resume" && <ResumeTab />}
       {tab === "games" && <GamesTab />}
       {tab === "jobs" && <JobsTab />}
+      {tab === "exames" && <ExamesTab />}
     </ModuleShell>
+  );
+}
+
+const ASO_LABELS = { admissional: "Admissional", periodico: "Periódico", demissional: "Demissional", retorno: "Retorno ao trabalho", mudanca_funcao: "Mudança de função" };
+
+function ExamesTab() {
+  const [exams, setExams] = useState([]);
+  const load = useCallback(() => api.get("/aso/me").then((r) => setExams(r.data.exams)).catch(() => {}), []);
+  useEffect(() => { load(); }, [load]);
+
+  const baixar = async (e) => {
+    try {
+      await downloadFile(`/aso/${e.id}/pdf`, `guia_aso_${e.id.slice(0, 8)}.pdf`);
+    } catch (err) { toast.error("Erro ao baixar a guia"); }
+  };
+
+  const fmtDate = (iso) => { try { return new Date(iso).toLocaleString("pt-BR"); } catch { return iso; } };
+  const stColor = (s) => (s === "realizado" ? "#20B486" : s === "cancelado" ? "#E9826E" : "#7257C7");
+
+  return (
+    <div className="max-w-2xl space-y-3" data-testid="exames-tab">
+      <p className="text-sm text-[#667085]">Exames ocupacionais (ASO) agendados pela empresa. Baixe a guia e apresente na clínica.</p>
+      {exams.length === 0 && <p className="text-sm text-[#667085]">Nenhum exame agendado ainda.</p>}
+      {exams.map((e) => (
+        <Card key={e.id} data-testid={`aso-card-${e.id}`}>
+          <div className="flex items-start justify-between gap-3">
+            <div>
+              <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><Stethoscope className="h-5 w-5 text-[#7257C7]" /> ASO {ASO_LABELS[e.exam_type] || e.exam_type}</h3>
+              <p className="text-sm text-[#263238] mt-1 flex items-center gap-1.5"><CalendarClock className="h-4 w-4 text-[#2C75B9]" /> {fmtDate(e.scheduled_at)}</p>
+              <p className="text-sm text-[#667085]">{e.clinic_name}{e.clinic_address ? ` · ${e.clinic_address}` : ""}</p>
+              {e.company_name && <p className="text-xs text-[#667085] mt-0.5">Empresa: {e.company_name}</p>}
+              {e.result && <p className="text-sm mt-1 font-semibold" style={{ color: stColor(e.status) }}>Resultado: {e.result.replace("_", " ")}</p>}
+            </div>
+            <span className="text-xs rounded-full px-2 py-0.5 font-semibold whitespace-nowrap" style={{ backgroundColor: `${stColor(e.status)}20`, color: stColor(e.status) }}>{e.status}</span>
+          </div>
+          <div className="mt-3 flex justify-end">
+            <Btn data-testid={`aso-download-${e.id}`} onClick={() => baixar(e)} variant="ghost"><Download className="h-4 w-4" /> Baixar guia</Btn>
+          </div>
+        </Card>
+      ))}
+    </div>
   );
 }
 

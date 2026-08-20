@@ -1997,6 +1997,142 @@ async def decide_atestado(atestado_id: str, data: AtestadoDecision, user: dict =
     return {"message": f"Atestado {status}", "status": status, "abono_hours": data.abono_hours}
 
 
+# ================= EXAME OCUPACIONAL (ASO) =================
+_ASO_TYPES = {"admissional": "Admissional", "periodico": "Periódico",
+              "demissional": "Demissional", "retorno": "Retorno ao trabalho",
+              "mudanca_funcao": "Mudança de função"}
+
+
+class ASOInput(BaseModel):
+    person_id: str
+    exam_type: str = "admissional"
+    clinic_name: str
+    clinic_address: str = ""
+    scheduled_at: str  # ISO datetime
+    notes: str = ""
+
+
+class ASOResult(BaseModel):
+    status: str = "realizado"  # realizado | cancelado
+    result: str = ""  # apto | inapto | apto_com_restricao
+
+
+def _aso_dt_label(iso: str) -> str:
+    try:
+        return datetime.fromisoformat(iso.replace("Z", "+00:00")).strftime("%d/%m/%Y às %H:%M")
+    except (ValueError, AttributeError):
+        return iso or "-"
+
+
+@api_router.post("/company/aso")
+async def create_aso(data: ASOInput, user: dict = Depends(require_role("company"))):
+    if data.exam_type not in _ASO_TYPES:
+        raise HTTPException(400, "Tipo de exame inválido")
+    person = await db.users.find_one({"_id": ObjectId(data.person_id)})
+    if not person:
+        raise HTTPException(404, "Pessoa não encontrada")
+    doc = {"id": str(uuid.uuid4()), "company_id": user["id"], "company_name": user.get("name", ""),
+           "person_id": data.person_id, "person_name": person.get("name", ""),
+           "person_email": person.get("email", ""), "person_role": person.get("role", ""),
+           "exam_type": data.exam_type, "clinic_name": data.clinic_name,
+           "clinic_address": data.clinic_address, "scheduled_at": data.scheduled_at,
+           "notes": data.notes, "status": "agendado", "result": "",
+           "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.aso_exams.insert_one(dict(doc))
+    doc.pop("_id", None)
+    await notify_user(data.person_id, "aso", "Exame ocupacional (ASO) agendado",
+                      f"{_ASO_TYPES[data.exam_type]} em {data.clinic_name} — {_aso_dt_label(data.scheduled_at)}. "
+                      "Baixe a guia de encaminhamento no app.",
+                      "/app", {"aso_id": doc["id"]}, category="aso")
+    return {"message": "Exame ASO agendado e enviado ao candidato", "aso": doc}
+
+
+@api_router.get("/company/aso")
+async def list_company_aso(user: dict = Depends(require_role("company"))):
+    recs = await db.aso_exams.find({"company_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(300)
+    return {"exams": recs}
+
+
+@api_router.get("/aso/me")
+async def list_my_aso(user: dict = Depends(get_current_user)):
+    recs = await db.aso_exams.find({"person_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return {"exams": recs}
+
+
+@api_router.post("/company/aso/{aso_id}/result")
+async def set_aso_result(aso_id: str, data: ASOResult, user: dict = Depends(require_role("company"))):
+    exam = await db.aso_exams.find_one({"id": aso_id, "company_id": user["id"]})
+    if not exam:
+        raise HTTPException(404, "Exame não encontrado")
+    await db.aso_exams.update_one({"id": aso_id},
+        {"$set": {"status": data.status, "result": data.result,
+                  "updated_at": datetime.now(timezone.utc).isoformat()}})
+    if data.result:
+        await notify_user(exam["person_id"], "aso", "Resultado do exame ocupacional",
+                          f"Seu ASO ({_ASO_TYPES.get(exam.get('exam_type',''), 'exame')}) foi concluído: "
+                          f"{data.result.replace('_', ' ')}.", "/app", {"aso_id": aso_id}, category="aso")
+    return {"message": "Resultado registrado", "status": data.status, "result": data.result}
+
+
+def build_aso_guia_pdf(exam: dict) -> bytes:
+    buf = io.BytesIO()
+    c = pdf_canvas.Canvas(buf, pagesize=A4)
+    W, H = A4
+    left, right = 20 * mm, W - 20 * mm
+    _recibo_header(c, W, H, left, right, "Guia de Encaminhamento — Exame Ocupacional (ASO)")
+    y = H - 45 * mm
+    c.setFillColor(colors.black)
+    fields = [
+        ("Empresa:", exam.get("company_name", "-")),
+        ("Colaborador(a):", f"{exam.get('person_name', '-')}  ({exam.get('person_email', '')})"),
+        ("Tipo de exame:", _ASO_TYPES.get(exam.get("exam_type", ""), exam.get("exam_type", "-"))),
+        ("Clínica / Local:", exam.get("clinic_name", "-")),
+        ("Endereço:", exam.get("clinic_address", "-") or "-"),
+        ("Data e hora:", _aso_dt_label(exam.get("scheduled_at", ""))),
+    ]
+    for label, value in fields:
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(left, y, label)
+        c.setFont("Helvetica", 10)
+        c.drawString(left + 42 * mm, y, str(value))
+        y -= 8 * mm
+    if exam.get("notes"):
+        y -= 2 * mm
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(left, y, "Observações:")
+        y -= 6 * mm
+        c.setFont("Helvetica", 9)
+        c.drawString(left, y, str(exam["notes"])[:110])
+        y -= 8 * mm
+    y -= 6 * mm
+    c.setStrokeColor(_PDF_GREY)
+    c.line(left, y, right, y)
+    y -= 10 * mm
+    c.setFont("Helvetica", 9)
+    c.setFillColor(_PDF_GREY)
+    c.drawString(left, y, "Apresente esta guia na clínica na data agendada. Leve um documento oficial com foto.")
+    c.setFont("Helvetica", 7)
+    c.drawCentredString(W / 2, 15 * mm, "Documento gerado eletronicamente por Nexo Pessoas — guia de encaminhamento para exame ocupacional.")
+    c.showPage()
+    c.save()
+    return buf.getvalue()
+
+
+@api_router.get("/aso/{aso_id}/pdf")
+async def aso_pdf(aso_id: str, user: dict = Depends(get_current_user)):
+    exam = await db.aso_exams.find_one({"id": aso_id}, {"_id": 0})
+    if not exam:
+        raise HTTPException(404, "Exame não encontrado")
+    if user["role"] == "company" and exam.get("company_id") != user["id"]:
+        raise HTTPException(403, "Acesso negado")
+    if user["role"] in ("candidate", "employee") and exam.get("person_id") != user["id"]:
+        raise HTTPException(403, "Acesso negado")
+    pdf = build_aso_guia_pdf(exam)
+    return Response(content=pdf, media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="guia_aso_{aso_id[:8]}.pdf"'})
+
+
+
 # ================= FILE DOWNLOAD =================
 @api_router.get("/files/{path:path}")
 async def download_file(path: str, user: dict = Depends(get_current_user)):

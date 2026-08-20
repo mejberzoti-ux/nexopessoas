@@ -63,6 +63,12 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
   - **LIMITAÇÃO (ação do usuário)**: o Pix **não está ativado** na conta sandbox Stripe atual, então o checkout à vista cai no fallback card+boleto. Código pronto: após reivindicar a conta Stripe e ativar o Pix em Dashboard → Payments settings (método do Brasil), o Pix passa a aparecer automaticamente, sem mudar código.
 - ZapSign/Resend: usuário ainda não colou as chaves → seguem em fallback.
 
+### 2026-06 — Agendamento de Exame Ocupacional (ASO)
+- Backend: coleção `aso_exams`. `POST /company/aso` (empresa agenda: person_id, tipo admissional/periódico/demissional/retorno/mudança, clínica, endereço, data-hora, obs) → notifica a pessoa (categoria `aso`, in-app + Web Push) e disponibiliza guia. `GET /company/aso`, `GET /aso/me`, `POST /company/aso/{id}/result` (apto/inapto/apto_com_restrição, notifica), `GET /aso/{id}/pdf` (guia de encaminhamento em reportlab, reutiliza `_recibo_header`). Autorização: dono (empresa) ou a própria pessoa.
+- Frontend empresa: no painel de candidaturas, botão "Agendar ASO" por candidato abre formulário inline (tipo, clínica, endereço, data-hora) → POST. Frontend candidato: nova aba "Exames" (`exames-tab`) lista ASOs com status e botão "Baixar guia".
+- Verificado E2E por curl (empresa agenda → candidato vê exame + notificação "Exame ocupacional (ASO) agendado" + baixa guia PDF `%PDF-`) e por screenshot (aba Exames com card ASO Admissional).
+- **Painel ASO do RH** (aba "Exames ASO" na empresa, `aso-admin-tab`): lista todos os exames, baixa a guia e registra resultado (apto/apto_com_restricao/inapto → notifica a pessoa) ou cancela. Verificado por screenshot (registro "apto" → status "realizado").
+
 ## Backlog priorizado
 ### 2026-06 — Importação de currículo + LinkedIn + regra de salário + preferências/push do ponto + ícone adaptativo
 - **Importação de currículo (PDF) com IA + revisão**: `POST /resume/import-pdf` (base64, valida assinatura %PDF, ≤5MB, rate-limit 10/h) extrai texto (pypdf) e estrutura via `ai_json` (Claude). Retorna `extractedData` + `needsReview`; UI (`CandidateModule` card "Preencher automaticamente") pré-preenche o formulário para o candidato revisar e salvar. `POST /resume/import/{id}/confirm`, `DELETE /resume/import/{id}` (LGPD), coleção `resume_imports` (auditoria). LinkedIn PDF export reusa o mesmo fluxo (source=linkedin_pdf).
