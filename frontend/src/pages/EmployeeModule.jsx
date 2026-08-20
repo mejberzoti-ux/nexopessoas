@@ -198,6 +198,18 @@ function HoleriteTab() {
             <div><span className="text-[#667085]">Descontos</span><p className="font-semibold text-[#E9826E]">-{brl(h.deductions)}</p></div>
             <div><span className="text-[#667085]">Líquido</span><p className="font-semibold text-[#20B486]">{brl(h.net)}</p></div>
           </div>
+          {h.items && h.items.length > 0 && (
+            <div className="mt-3 border-t border-slate-100 pt-2 space-y-1">
+              {h.items.map((it, k) => (
+                <div key={k} className="flex justify-between text-sm">
+                  <span className="text-[#263238]">{it.label}</span>
+                  <span className={it.type === "desconto" ? "text-[#E9826E]" : "text-[#20B486]"}>
+                    {it.type === "desconto" ? "-" : "+"} {brl(it.value)}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
         </Card>
       ))}
     </div>

@@ -526,6 +526,7 @@ class JobInput(BaseModel):
     work_mode: str = ""
     seniority: str = ""
     salary_range: str = ""
+    department_id: str = ""
 
 
 JOB_LIMITS = {0: 1, 1: 3, 2: 15, 3: 100000}
@@ -645,7 +646,10 @@ class EmployeeInput(BaseModel):
     email: EmailStr
     position: str = ""
     password: str = Field(default="", min_length=0)
-    birthday: str = ""  # MM-DD or YYYY-MM-DD
+    birthday: str = ""
+    department_id: str = ""
+    contract_type: str = "CLT"  # CLT | PJ | Estagio | Temporario
+    experience_end_date: str = ""  # YYYY-MM-DD
 
 
 @api_router.post("/company/employees")
@@ -657,9 +661,16 @@ async def add_employee(data: EmployeeInput, user: dict = Depends(require_role("c
     if await db.users.find_one({"email": email}):
         raise HTTPException(400, "E-mail já cadastrado")
     pwd = data.password or secrets.token_urlsafe(6)
+    dept_name = ""
+    if data.department_id:
+        d = await db.departments.find_one({"id": data.department_id, "company_id": user["id"]})
+        dept_name = d["name"] if d else ""
     doc = {"email": email, "password_hash": hash_password(pwd), "name": data.name,
            "role": "employee", "company_id": user["id"], "company_name": user["name"],
            "position": data.position, "birthday": data.birthday, "auth_provider": "password",
+           "department_id": data.department_id, "department_name": dept_name,
+           "contract_type": data.contract_type, "experience_end_date": data.experience_end_date,
+           "status": "ativo", "hired_at": datetime.now(timezone.utc).isoformat(),
            "created_at": datetime.now(timezone.utc)}
     await db.users.insert_one(doc)
     return {"message": "Funcionário adicionado", "email": email, "temp_password": pwd}
@@ -671,7 +682,10 @@ async def list_employees(user: dict = Depends(require_role("company"))):
     out = []
     for e in emps:
         out.append({"id": str(e["_id"]), "name": e.get("name"), "email": e.get("email"),
-                    "position": e.get("position", ""), "birthday": e.get("birthday", "")})
+                    "position": e.get("position", ""), "birthday": e.get("birthday", ""),
+                    "department_id": e.get("department_id", ""), "department_name": e.get("department_name", ""),
+                    "contract_type": e.get("contract_type", "CLT"), "status": e.get("status", "ativo"),
+                    "experience_end_date": e.get("experience_end_date", "")})
     return {"employees": out}
 
 
@@ -753,13 +767,151 @@ async def my_ponto(user: dict = Depends(require_role("employee"))):
     return {"records": recs}
 
 
-# ================= HOLERITE =================
+# ================= DEPARTAMENTOS / DP / TURNOVER =================
+class DepartmentInput(BaseModel):
+    name: str
+    vacancy_budget: int = 0
+
+
+class TerminateInput(BaseModel):
+    reason: str = ""
+
+
+@api_router.post("/departments")
+async def create_department(data: DepartmentInput, user: dict = Depends(require_role("company"))):
+    doc = {"id": str(uuid.uuid4()), "company_id": user["id"], "name": data.name,
+           "vacancy_budget": int(data.vacancy_budget), "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.departments.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return {"message": "Setor criado", "department": doc}
+
+
+@api_router.get("/departments")
+async def list_departments(user: dict = Depends(require_role("company", "admin"))):
+    deps = await db.departments.find({"company_id": user["id"]}, {"_id": 0}).to_list(200)
+    return {"departments": deps}
+
+
+@api_router.post("/company/employees/{emp_id}/terminate")
+async def terminate_employee(emp_id: str, data: TerminateInput, user: dict = Depends(require_role("company"))):
+    emp = await db.users.find_one({"_id": ObjectId(emp_id), "company_id": user["id"]})
+    if not emp:
+        raise HTTPException(404, "Funcionário não encontrado")
+    now = datetime.now(timezone.utc).isoformat()
+    await db.users.update_one({"_id": ObjectId(emp_id)}, {"$set": {"status": "desligado", "terminated_at": now}})
+    await db.terminations.insert_one({"id": str(uuid.uuid4()), "company_id": user["id"], "employee_id": emp_id,
+        "employee_name": emp.get("name"), "department_id": emp.get("department_id", ""),
+        "department_name": emp.get("department_name", ""), "reason": data.reason, "created_at": now})
+    return {"message": "Funcionário desligado"}
+
+
+@api_router.get("/company/experience-alerts")
+async def experience_alerts(user: dict = Depends(require_role("company"))):
+    today = datetime.now(timezone.utc).date()
+    alerts = []
+    async for e in db.users.find({"role": "employee", "company_id": user["id"], "status": "ativo",
+                                  "experience_end_date": {"$nin": ["", None]}}):
+        try:
+            end = datetime.fromisoformat(e["experience_end_date"]).date()
+        except Exception:
+            continue
+        days = (end - today).days
+        if days <= 15:
+            alerts.append({"employee_id": str(e["_id"]), "name": e.get("name"),
+                           "department_name": e.get("department_name", ""), "contract_type": e.get("contract_type", ""),
+                           "experience_end_date": e["experience_end_date"], "days_left": days})
+    alerts.sort(key=lambda x: x["days_left"])
+    return {"alerts": alerts}
+
+
+@api_router.get("/company/analytics")
+async def company_analytics(user: dict = Depends(require_role("company", "admin"))):
+    cid = user["id"]
+    deps = await db.departments.find({"company_id": cid}, {"_id": 0}).to_list(200)
+    per = {}
+    for d in deps:
+        per[d["id"]] = {"department_id": d["id"], "name": d["name"], "budget": d.get("vacancy_budget", 0),
+                        "open_jobs": 0, "active_employees": 0, "hires": 0, "terminations": 0}
+    per["_none"] = {"department_id": "", "name": "Sem setor", "budget": 0,
+                    "open_jobs": 0, "active_employees": 0, "hires": 0, "terminations": 0}
+
+    async for j in db.jobs.find({"company_id": cid, "status": "open"}):
+        per.get(j.get("department_id") or "_none", per["_none"])["open_jobs"] += 1
+    async for e in db.users.find({"role": "employee", "company_id": cid}):
+        bucket = per.get(e.get("department_id") or "_none", per["_none"])
+        bucket["hires"] += 1
+        if e.get("status", "ativo") == "ativo":
+            bucket["active_employees"] += 1
+    async for t in db.terminations.find({"company_id": cid}):
+        per.get(t.get("department_id") or "_none", per["_none"])["terminations"] += 1
+
+    rows = []
+    for r in per.values():
+        headcount = r["active_employees"] + r["terminations"]
+        r["turnover_rate"] = round((r["terminations"] / headcount) * 100, 1) if headcount else 0.0
+        r["budget_used"] = r["open_jobs"] + r["active_employees"]
+        r["budget_pct"] = round((r["budget_used"] / r["budget"]) * 100) if r["budget"] else 0
+        if r["name"] != "Sem setor" or r["hires"] or r["open_jobs"] or r["terminations"]:
+            rows.append(r)
+
+    hires_rows = [r for r in rows if r["name"] != "Sem setor"]
+    top_hiring = max(hires_rows, key=lambda x: x["hires"], default=None)
+    top_firing = max(hires_rows, key=lambda x: x["terminations"], default=None)
+    total_active = sum(r["active_employees"] for r in rows)
+    total_term = sum(r["terminations"] for r in rows)
+    total_head = total_active + total_term
+    return {"departments": rows,
+            "totals": {"active_employees": total_active, "terminations": total_term,
+                       "open_jobs": sum(r["open_jobs"] for r in rows),
+                       "turnover_rate": round((total_term / total_head) * 100, 1) if total_head else 0.0},
+            "top_hiring": top_hiring, "top_firing": top_firing}
+
+
+# ================= HOLERITE + FOLHA =================
+def calc_inss(gross: float) -> float:
+    brackets = [(1518.00, 0.075), (2793.88, 0.09), (4190.83, 0.12), (8157.41, 0.14)]
+    inss, prev = 0.0, 0.0
+    for cap, rate in brackets:
+        if gross > prev:
+            inss += (min(gross, cap) - prev) * rate
+            prev = cap
+        else:
+            break
+    return round(min(inss, 1264.49), 2)  # teto INSS 2025
+
+
+def calc_irrf(base: float) -> float:
+    table = [(2259.20, 0, 0), (2826.65, 0.075, 169.44), (3751.05, 0.15, 381.44),
+             (4664.68, 0.225, 662.77), (float("inf"), 0.275, 896.00)]
+    for cap, rate, deduz in table:
+        if base <= cap:
+            return round(max(base * rate - deduz, 0), 2)
+    return 0.0
+
+
+def compute_payroll(gross: float, vt_benefit: float, other_deductions: float):
+    inss = calc_inss(gross)
+    irrf = calc_irrf(gross - inss)
+    vt_desc = round(min(gross * 0.06, vt_benefit), 2) if vt_benefit else 0.0
+    net = round(gross - inss - irrf - vt_desc - other_deductions, 2)
+    items = [
+        {"label": "Salário base", "type": "provento", "value": round(gross, 2)},
+        {"label": "INSS", "type": "desconto", "value": inss},
+        {"label": "IRRF", "type": "desconto", "value": irrf},
+    ]
+    if vt_desc:
+        items.append({"label": "Vale-transporte (6%)", "type": "desconto", "value": vt_desc})
+    if other_deductions:
+        items.append({"label": "Outros descontos", "type": "desconto", "value": round(other_deductions, 2)})
+    return {"gross": round(gross, 2), "inss": inss, "irrf": irrf, "vt_discount": vt_desc,
+            "other_deductions": round(other_deductions, 2), "net": net, "items": items}
+
+
 class HoleriteInput(BaseModel):
     employee_id: str
-    reference: str  # ex: "06/2026"
+    reference: str
     gross: float
-    deductions: float = 0
-    items: List[dict] = []
+    other_deductions: float = 0
 
 
 @api_router.post("/company/holerite")
@@ -767,13 +919,19 @@ async def create_holerite(data: HoleriteInput, user: dict = Depends(require_role
     emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
     if not emp:
         raise HTTPException(404, "Funcionário não encontrado")
-    net = round(data.gross - data.deductions, 2)
+    vt_benefit = 0.0
+    async for card in db.benefit_cards.find({"employee_id": data.employee_id, "company_id": user["id"]}):
+        vt_benefit += float(card.get("categories", {}).get("VT", 0) or 0)
+    payroll = compute_payroll(data.gross, vt_benefit, data.other_deductions)
     doc = {"id": str(uuid.uuid4()), "employee_id": data.employee_id, "company_id": user["id"],
-           "reference": data.reference, "gross": data.gross, "deductions": data.deductions,
-           "net": net, "items": data.items, "created_at": datetime.now(timezone.utc).isoformat()}
+           "reference": data.reference, "gross": payroll["gross"],
+           "deductions": round(payroll["inss"] + payroll["irrf"] + payroll["vt_discount"] + payroll["other_deductions"], 2),
+           "net": payroll["net"], "inss": payroll["inss"], "irrf": payroll["irrf"],
+           "vt_discount": payroll["vt_discount"], "items": payroll["items"],
+           "created_at": datetime.now(timezone.utc).isoformat()}
     await db.holerites.insert_one(dict(doc))
     doc.pop("_id", None)
-    return {"message": "Holerite gerado", "holerite": doc}
+    return {"message": "Holerite gerado com cálculo automático (INSS, IRRF, VT)", "holerite": doc}
 
 
 @api_router.get("/holerite/me")

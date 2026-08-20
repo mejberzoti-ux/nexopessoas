@@ -42,6 +42,13 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
 ## Backlog priorizado
+### 2026-06 — DP: Folha, Setores, Budget de vagas, Turnover
+- Folha automática no holerite: INSS + IRRF (tabelas progressivas) + VT 6% (integrado ao benefício), com detalhamento de proventos/descontos. Validado (R$5000 → INSS 509,60 / IRRF 347,57 / VT 250 / líquido 3.892,83).
+- Setores/departamentos com budget de vagas; vagas e funcionários vinculados a setor.
+- Tipo de contrato (CLT/PJ/Estágio/Temporário) e aviso de fim de experiência (≤15 dias).
+- Desligamento de funcionário com motivo; rastreio de contratações x desligamentos por setor.
+- Aba "Gestão RH/DP": KPIs, dashboard de budget por setor, turnover por setor (recharts), setor que mais contrata/desliga, alertas de experiência.
+- Pendente deste lote: trilha de carreira, avaliação 360, contratos PJ/CLT (documento/assinatura).
 ### 2026-06 — Cartões de Benefícios (Caju/Ticket/Alelo/iFood/VR/Flash/Sodexo)
 - Módulo de benefícios: empresa atribui cartão por funcionário (provedor + categorias VR/VA/VT/Mobilidade/Saúde/HomeOffice/Cultura com valores), recarga mensal, ordens; funcionário vê cartões/saldos/extrato.
 - Camada de conectores por provedor (provider_issue_card/provider_recharge) em modo **MOCK/sandbox**; vira "live" se houver BENEFIT_<PROVIDER>_API_KEY. **REQUER contrato B2B + credenciais de cada provedor para operar de verdade.**

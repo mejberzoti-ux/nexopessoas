@@ -4,12 +4,14 @@ import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import { toast } from "sonner";
-import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard } from "lucide-react";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus } from "lucide-react";
+import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 
 const TABS = [
   { id: "jobs", label: "Vagas & IA" },
   { id: "pool", label: "Banco de Talentos" },
   { id: "employees", label: "Funcionários" },
+  { id: "gestao", label: "Gestão RH/DP" },
   { id: "benefits", label: "Benefícios" },
   { id: "atestados", label: "Atestados" },
   { id: "feed", label: "Feed" },
@@ -33,10 +35,11 @@ function JobsTab() {
   const [suggestions, setSuggestions] = useState([]);
   const [loadingAI, setLoadingAI] = useState(false);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "" });
+  const [depts, setDepts] = useState([]);
+  const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "", department_id: "" });
 
   const load = () => api.get("/jobs").then((r) => setJobs(r.data.jobs));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)).catch(() => {}); }, []);
 
   const createJob = async () => {
     if (!form.title.trim()) return toast.error("Informe o título da vaga");
@@ -46,7 +49,7 @@ function JobsTab() {
       });
       toast.success("Vaga publicada!");
       setCreating(false);
-      setForm({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "" });
+      setForm({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "", department_id: "" });
       load();
     } catch (e) {
       toast.error("Erro ao criar vaga");
@@ -88,6 +91,10 @@ function JobsTab() {
               <Input placeholder="Senioridade" value={form.seniority} onChange={(e) => setForm({ ...form, seniority: e.target.value })} />
               <Input placeholder="Faixa salarial" value={form.salary_range} onChange={(e) => setForm({ ...form, salary_range: e.target.value })} />
             </div>
+            <select data-testid="job-dept" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}>
+              <option value="">Setor (para budget de vagas)</option>
+              {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
             <div className="flex justify-end"><Btn data-testid="job-create-submit" onClick={createJob} variant="accent">Publicar vaga</Btn></div>
           </div>
         </Card>
@@ -188,35 +195,41 @@ function PoolTab() {
 
 function EmployeesTab() {
   const [emps, setEmps] = useState([]);
-  const [form, setForm] = useState({ name: "", email: "", position: "", birthday: "" });
-  const [holForm, setHolForm] = useState({ employee_id: "", reference: "", gross: "", deductions: "" });
+  const [depts, setDepts] = useState([]);
+  const [form, setForm] = useState({ name: "", email: "", position: "", birthday: "", department_id: "", contract_type: "CLT", experience_end_date: "" });
+  const [holForm, setHolForm] = useState({ employee_id: "", reference: "", gross: "", other_deductions: "" });
   const load = () => api.get("/company/employees").then((r) => setEmps(r.data.employees));
-  useEffect(() => { load(); }, []);
+  useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, []);
 
   const add = async () => {
     if (!form.name || !form.email) return toast.error("Nome e e-mail obrigatórios");
     try {
       const { data } = await api.post("/company/employees", form);
       toast.success(`Funcionário adicionado. Senha temporária: ${data.temp_password}`, { duration: 8000 });
-      setForm({ name: "", email: "", position: "", birthday: "" });
+      setForm({ name: "", email: "", position: "", birthday: "", department_id: "", contract_type: "CLT", experience_end_date: "" });
       load();
-    } catch (e) {
-      toast.error(e.response?.data?.detail || "Erro");
-    }
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro"); }
+  };
+
+  const terminate = async (id) => {
+    const reason = window.prompt("Motivo do desligamento:") || "";
+    try {
+      await api.post(`/company/employees/${id}/terminate`, { reason });
+      toast.success("Funcionário desligado");
+      load();
+    } catch (e) { toast.error("Erro ao desligar"); }
   };
 
   const createHolerite = async () => {
     if (!holForm.employee_id || !holForm.reference || !holForm.gross) return toast.error("Preencha os campos do holerite");
     try {
-      await api.post("/company/holerite", {
+      const { data } = await api.post("/company/holerite", {
         employee_id: holForm.employee_id, reference: holForm.reference,
-        gross: parseFloat(holForm.gross), deductions: parseFloat(holForm.deductions || 0),
-      });
-      toast.success("Holerite gerado para o funcionário");
-      setHolForm({ employee_id: "", reference: "", gross: "", deductions: "" });
-    } catch (e) {
-      toast.error("Erro ao gerar holerite");
-    }
+        gross: parseFloat(holForm.gross), other_deductions: parseFloat(holForm.other_deductions || 0) });
+      const h = data.holerite;
+      toast.success(`Holerite: líquido ${h.net.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})} (INSS/IRRF/VT automáticos)`, { duration: 7000 });
+      setHolForm({ employee_id: "", reference: "", gross: "", other_deductions: "" });
+    } catch (e) { toast.error("Erro ao gerar holerite"); }
   };
 
   return (
@@ -228,41 +241,154 @@ function EmployeesTab() {
           <Input data-testid="emp-email" placeholder="E-mail" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
           <div className="grid grid-cols-2 gap-3">
             <Input placeholder="Cargo" value={form.position} onChange={(e) => setForm({ ...form, position: e.target.value })} />
-            <Input placeholder="Aniversário (DD/MM)" value={form.birthday} onChange={(e) => setForm({ ...form, birthday: e.target.value })} />
+            <select data-testid="emp-dept" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}>
+              <option value="">Setor (opcional)</option>
+              {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+            </select>
+            <select data-testid="emp-contract" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={form.contract_type} onChange={(e) => setForm({ ...form, contract_type: e.target.value })}>
+              {["CLT", "PJ", "Estagio", "Temporario"].map((c) => <option key={c} value={c}>{c}</option>)}
+            </select>
+            <div><label className="text-xs text-[#667085]">Fim da experiência</label><Input type="date" value={form.experience_end_date} onChange={(e) => setForm({ ...form, experience_end_date: e.target.value })} /></div>
           </div>
           <Btn data-testid="emp-add" onClick={add} variant="accent">Adicionar</Btn>
         </div>
 
-        <h3 className="font-display font-bold text-[#173B67] mt-6 mb-3 flex items-center gap-2"><FileText className="h-5 w-5" /> Gerar holerite</h3>
+        <h3 className="font-display font-bold text-[#173B67] mt-6 mb-3 flex items-center gap-2"><FileText className="h-5 w-5" /> Gerar holerite (INSS/IRRF/VT auto)</h3>
         <div className="grid gap-3">
           <select data-testid="hol-emp" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.employee_id} onChange={(e) => setHolForm({ ...holForm, employee_id: e.target.value })}>
             <option value="">Selecione o funcionário</option>
-            {emps.map((e2, i) => <option key={i} value={e2.id || e2._id || ""}>{e2.name}</option>)}
+            {emps.filter((e) => e.status !== "desligado").map((e2, i) => <option key={i} value={e2.id}>{e2.name}</option>)}
           </select>
           <div className="grid grid-cols-3 gap-3">
             <Input placeholder="Ref (06/2026)" value={holForm.reference} onChange={(e) => setHolForm({ ...holForm, reference: e.target.value })} />
-            <Input placeholder="Bruto" type="number" value={holForm.gross} onChange={(e) => setHolForm({ ...holForm, gross: e.target.value })} />
-            <Input placeholder="Descontos" type="number" value={holForm.deductions} onChange={(e) => setHolForm({ ...holForm, deductions: e.target.value })} />
+            <Input placeholder="Salário bruto" type="number" value={holForm.gross} onChange={(e) => setHolForm({ ...holForm, gross: e.target.value })} />
+            <Input placeholder="Outros descontos" type="number" value={holForm.other_deductions} onChange={(e) => setHolForm({ ...holForm, other_deductions: e.target.value })} />
           </div>
           <Btn data-testid="hol-create" onClick={createHolerite}>Gerar holerite</Btn>
         </div>
       </Card>
 
       <Card>
-        <h3 className="font-display font-bold text-[#173B67] mb-3">Equipe ({emps.length})</h3>
+        <h3 className="font-display font-bold text-[#173B67] mb-3">Equipe ({emps.filter((e) => e.status !== "desligado").length} ativos)</h3>
         {emps.length === 0 && <p className="text-sm text-[#667085]">Nenhum funcionário cadastrado.</p>}
         <div className="space-y-2">
           {emps.map((e2, i) => (
             <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2">
               <div>
-                <p className="font-semibold text-[#173B67] text-sm">{e2.name}</p>
-                <p className="text-xs text-[#667085]">{e2.position || "—"} · {e2.email}</p>
+                <p className="font-semibold text-[#173B67] text-sm">{e2.name} <span className="text-xs font-normal text-[#667085]">· {e2.contract_type}</span></p>
+                <p className="text-xs text-[#667085]">{e2.department_name || "sem setor"} · {e2.position || "—"}</p>
               </div>
-              <span className="text-xs text-[#667085]">{e2.birthday}</span>
+              <div className="flex items-center gap-2">
+                {e2.status === "desligado" ? (
+                  <span className="text-xs rounded-full bg-[#E9826E]/10 text-[#E9826E] px-2 py-0.5 font-semibold">desligado</span>
+                ) : (
+                  <button data-testid={`terminate-${i}`} onClick={() => terminate(e2.id)} className="text-xs inline-flex items-center gap-1 text-[#E9826E] hover:underline font-semibold">
+                    <UserMinus className="h-3.5 w-3.5" /> Desligar
+                  </button>
+                )}
+              </div>
             </div>
           ))}
         </div>
       </Card>
+    </div>
+  );
+}
+
+const DEPT_COLORS = ["#173B67", "#2C75B9", "#20B486", "#7257C7", "#E9826E", "#667085"];
+
+function ManagementTab() {
+  const [depts, setDepts] = useState([]);
+  const [analytics, setAnalytics] = useState(null);
+  const [alerts, setAlerts] = useState([]);
+  const [form, setForm] = useState({ name: "", vacancy_budget: "" });
+  const load = () => {
+    api.get("/departments").then((r) => setDepts(r.data.departments));
+    api.get("/company/analytics").then((r) => setAnalytics(r.data));
+    api.get("/company/experience-alerts").then((r) => setAlerts(r.data.alerts));
+  };
+  useEffect(() => { load(); }, []);
+
+  const addDept = async () => {
+    if (!form.name) return toast.error("Nome do setor obrigatório");
+    try {
+      await api.post("/departments", { name: form.name, vacancy_budget: parseInt(form.vacancy_budget || 0) });
+      toast.success("Setor criado");
+      setForm({ name: "", vacancy_budget: "" });
+      load();
+    } catch (e) { toast.error("Erro"); }
+  };
+
+  const rows = analytics?.departments?.filter((r) => r.name !== "Sem setor") || [];
+  const budgetData = rows.map((r) => ({ name: r.name, Usado: r.budget_used, Budget: r.budget }));
+  const turnData = rows.map((r) => ({ name: r.name, turnover: r.turnover_rate }));
+
+  return (
+    <div className="grid gap-5" data-testid="management-tab">
+      <div className="grid gap-4 md:grid-cols-4">
+        <Card><p className="text-xs text-[#667085]">Colaboradores ativos</p><p className="font-display text-2xl font-extrabold text-[#173B67]">{analytics?.totals?.active_employees ?? "—"}</p></Card>
+        <Card><p className="text-xs text-[#667085]">Vagas abertas</p><p className="font-display text-2xl font-extrabold text-[#2C75B9]">{analytics?.totals?.open_jobs ?? "—"}</p></Card>
+        <Card><p className="text-xs text-[#667085]">Desligamentos</p><p className="font-display text-2xl font-extrabold text-[#E9826E]">{analytics?.totals?.terminations ?? "—"}</p></Card>
+        <Card><p className="text-xs text-[#667085]">Turnover geral</p><p className="font-display text-2xl font-extrabold text-[#7257C7]">{analytics?.totals?.turnover_rate ?? 0}%</p></Card>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card>
+          <h3 className="font-display font-bold text-[#173B67] mb-2 flex items-center gap-2"><Target className="h-5 w-5" /> Budget de vagas por setor</h3>
+          {budgetData.length === 0 ? <p className="text-sm text-[#667085]">Crie setores para ver o budget.</p> : (
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={budgetData}><XAxis dataKey="name" fontSize={11} /><YAxis fontSize={11} /><Tooltip />
+                <Bar dataKey="Budget" fill="#E2E8F0" radius={[4,4,0,0]} /><Bar dataKey="Usado" fill="#2C75B9" radius={[4,4,0,0]} />
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </Card>
+        <Card>
+          <h3 className="font-display font-bold text-[#173B67] mb-2 flex items-center gap-2"><TrendingDown className="h-5 w-5" /> Turnover por setor</h3>
+          {turnData.length === 0 ? <p className="text-sm text-[#667085]">Sem dados ainda.</p> : (
+            <ResponsiveContainer width="100%" height={220}>
+              <BarChart data={turnData}><XAxis dataKey="name" fontSize={11} /><YAxis fontSize={11} /><Tooltip formatter={(v)=>`${v}%`} />
+                <Bar dataKey="turnover" radius={[4,4,0,0]}>{turnData.map((_, i) => <Cell key={i} fill={DEPT_COLORS[i % DEPT_COLORS.length]} />)}</Bar>
+              </BarChart>
+            </ResponsiveContainer>
+          )}
+        </Card>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-3">
+        <Card>
+          <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Building2 className="h-5 w-5" /> Novo setor</h3>
+          <div className="grid gap-3">
+            <Input data-testid="dept-name" placeholder="Nome do setor" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+            <Input data-testid="dept-budget" type="number" placeholder="Budget de vagas" value={form.vacancy_budget} onChange={(e) => setForm({ ...form, vacancy_budget: e.target.value })} />
+            <Btn data-testid="dept-add" onClick={addDept} variant="accent">Criar setor</Btn>
+          </div>
+          <div className="mt-4 space-y-1.5">
+            {depts.map((d) => {
+              const r = rows.find((x) => x.department_id === d.id);
+              return <div key={d.id} className="flex justify-between text-sm"><span className="text-[#263238]">{d.name}</span><span className="text-[#667085]">{r ? `${r.budget_used}/${d.vacancy_budget}` : `0/${d.vacancy_budget}`}</span></div>;
+            })}
+          </div>
+        </Card>
+        <Card>
+          <h3 className="font-display font-bold text-[#173B67] mb-2">Destaques</h3>
+          <p className="text-sm text-[#263238]">Setor que mais contrata: <b className="text-[#20B486]">{analytics?.top_hiring?.name || "—"}</b> ({analytics?.top_hiring?.hires || 0})</p>
+          <p className="text-sm text-[#263238] mt-2">Setor que mais desliga: <b className="text-[#E9826E]">{analytics?.top_firing?.name || "—"}</b> ({analytics?.top_firing?.terminations || 0})</p>
+        </Card>
+        <Card>
+          <h3 className="font-display font-bold text-[#173B67] mb-2 flex items-center gap-2"><AlertTriangle className="h-5 w-5 text-[#E9826E]" /> Fim de experiência</h3>
+          {alerts.length === 0 ? <p className="text-sm text-[#667085]">Nenhum aviso nos próximos 15 dias.</p> : (
+            <div className="space-y-1.5">
+              {alerts.map((a, i) => (
+                <div key={i} className="text-sm flex justify-between">
+                  <span className="text-[#263238]">{a.name}</span>
+                  <span className={`font-semibold ${a.days_left < 0 ? "text-[#E9826E]" : "text-[#7257C7]"}`}>{a.days_left < 0 ? "vencido" : `${a.days_left}d`}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
     </div>
   );
 }
@@ -469,6 +595,7 @@ export default function CompanyModule() {
       {tab === "jobs" && <JobsTab />}
       {tab === "pool" && <PoolTab />}
       {tab === "employees" && <EmployeesTab />}
+      {tab === "gestao" && <ManagementTab />}
       {tab === "benefits" && <BenefitsTab />}
       {tab === "atestados" && <AtestadosTab />}
       {tab === "feed" && <Feed canPost={true} />}
