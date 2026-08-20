@@ -1050,6 +1050,32 @@ async def vacation_alerts(user: dict = Depends(require_role("company"))):
     return {"alerts": alerts}
 
 
+def _finalize_department_rows(per: dict) -> list:
+    rows = []
+    for r in per.values():
+        headcount = r["active_employees"] + r["terminations"]
+        r["turnover_rate"] = round((r["terminations"] / headcount) * 100, 1) if headcount else 0.0
+        r["budget_used"] = r["open_jobs"] + r["active_employees"]
+        r["budget_pct"] = round((r["budget_used"] / r["budget"]) * 100) if r["budget"] else 0
+        if r["name"] != "Sem setor" or r["hires"] or r["open_jobs"] or r["terminations"]:
+            rows.append(r)
+    return rows
+
+
+def _analytics_summary(rows: list) -> dict:
+    hires_rows = [r for r in rows if r["name"] != "Sem setor"]
+    top_hiring = max(hires_rows, key=lambda x: x["hires"], default=None)
+    top_firing = max(hires_rows, key=lambda x: x["terminations"], default=None)
+    total_active = sum(r["active_employees"] for r in rows)
+    total_term = sum(r["terminations"] for r in rows)
+    total_head = total_active + total_term
+    return {"departments": rows,
+            "totals": {"active_employees": total_active, "terminations": total_term,
+                       "open_jobs": sum(r["open_jobs"] for r in rows),
+                       "turnover_rate": round((total_term / total_head) * 100, 1) if total_head else 0.0},
+            "top_hiring": top_hiring, "top_firing": top_firing}
+
+
 @api_router.get("/company/analytics")
 async def company_analytics(user: dict = Depends(require_role("company", "admin")),
                             department_id: Optional[str] = None, period_days: Optional[int] = None):
@@ -1094,26 +1120,8 @@ async def company_analytics(user: dict = Depends(require_role("company", "admin"
         b = bucket_for(t.get("department_id") or "")
         if b: b["terminations"] += 1
 
-    rows = []
-    for r in per.values():
-        headcount = r["active_employees"] + r["terminations"]
-        r["turnover_rate"] = round((r["terminations"] / headcount) * 100, 1) if headcount else 0.0
-        r["budget_used"] = r["open_jobs"] + r["active_employees"]
-        r["budget_pct"] = round((r["budget_used"] / r["budget"]) * 100) if r["budget"] else 0
-        if r["name"] != "Sem setor" or r["hires"] or r["open_jobs"] or r["terminations"]:
-            rows.append(r)
-
-    hires_rows = [r for r in rows if r["name"] != "Sem setor"]
-    top_hiring = max(hires_rows, key=lambda x: x["hires"], default=None)
-    top_firing = max(hires_rows, key=lambda x: x["terminations"], default=None)
-    total_active = sum(r["active_employees"] for r in rows)
-    total_term = sum(r["terminations"] for r in rows)
-    total_head = total_active + total_term
-    return {"departments": rows,
-            "totals": {"active_employees": total_active, "terminations": total_term,
-                       "open_jobs": sum(row["open_jobs"] for row in rows),
-                       "turnover_rate": round((total_term / total_head) * 100, 1) if total_head else 0.0},
-            "top_hiring": top_hiring, "top_firing": top_firing}
+    rows = _finalize_department_rows(per)
+    return _analytics_summary(rows)
 
 
 # ================= FÉRIAS =================
@@ -1365,30 +1373,39 @@ class HoleriteInput(BaseModel):
     other_deductions: float = 0
 
 
-@api_router.post("/company/holerite")
-async def create_holerite(data: HoleriteInput, user: dict = Depends(require_role("company"))):
-    emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
-    if not emp:
-        raise HTTPException(404, "Funcionário não encontrado")
-    # Benefícios: VT (6%) + coparticipação do funcionário nos demais cartões
+async def _holerite_benefit_deductions(employee_id: str, company_id: str):
+    """VT (6% base) + coparticipação do funcionário nos demais cartões."""
     vt_benefit = 0.0
     copart_total = 0.0
-    async for card in db.benefit_cards.find({"employee_id": data.employee_id, "company_id": user["id"]}):
+    async for card in db.benefit_cards.find({"employee_id": employee_id, "company_id": company_id}):
         cats = card.get("categories", {}) or {}
         vt_benefit += float(cats.get("VT", 0) or 0)
         pct = float(card.get("coparticipation_pct", 0) or 0)
         if pct > 0:
             base = sum(float(v or 0) for k, v in cats.items() if k != "VT")
             copart_total += base * pct / 100.0
-    copart_total = round(copart_total, 2)
-    # Faltas não abonadas (atestados rejeitados ainda não descontados em folha)
+    return vt_benefit, round(copart_total, 2)
+
+
+async def _holerite_absences(employee_id: str, company_id: str, gross: float):
+    """Faltas não abonadas (atestados rejeitados ainda não descontados em folha)."""
     absence_days = 0
     absence_ids = []
-    async for at in db.atestados.find({"employee_id": data.employee_id, "company_id": user["id"],
+    async for at in db.atestados.find({"employee_id": employee_id, "company_id": company_id,
                                        "status": "rejeitado", "payroll_deducted": {"$ne": True}}):
         absence_days += _atestado_days(at)
         absence_ids.append(at["id"])
-    absence_value = round(data.gross / 30 * absence_days, 2) if absence_days else 0.0
+    absence_value = round(gross / 30 * absence_days, 2) if absence_days else 0.0
+    return absence_days, absence_value, absence_ids
+
+
+@api_router.post("/company/holerite")
+async def create_holerite(data: HoleriteInput, user: dict = Depends(require_role("company"))):
+    emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
+    if not emp:
+        raise HTTPException(404, "Funcionário não encontrado")
+    vt_benefit, copart_total = await _holerite_benefit_deductions(data.employee_id, user["id"])
+    absence_days, absence_value, absence_ids = await _holerite_absences(data.employee_id, user["id"], data.gross)
     extra = []
     if copart_total > 0:
         extra.append({"label": "Coparticipação em benefícios", "value": copart_total})
@@ -1428,18 +1445,14 @@ def _fmt_brl(v) -> str:
     return f"R$ {s}"
 
 
-def build_recibo_pdf(company_name: str, employee: dict, holerite: dict) -> bytes:
-    buf = io.BytesIO()
-    c = pdf_canvas.Canvas(buf, pagesize=A4)
-    W, H = A4
-    left, right = 20 * mm, W - 20 * mm
-    NAVY, GREEN, GREY = colors.HexColor("#173B67"), colors.HexColor("#20B486"), colors.HexColor("#64748b")
+_PDF_NAVY = colors.HexColor("#173B67")
+_PDF_GREEN = colors.HexColor("#20B486")
+_PDF_GREY = colors.HexColor("#64748b")
+_PDF_RED = colors.HexColor("#dc2626")
 
-    tipo_map = {"decimo": "Recibo de 13º Salário", "ferias": "Recibo de Férias"}
-    titulo = tipo_map.get(holerite.get("type", "mensal"), "Holerite / Recibo de Pagamento")
 
-    # Cabeçalho
-    c.setFillColor(NAVY)
+def _recibo_header(c, W, H, left, right, titulo):
+    c.setFillColor(_PDF_NAVY)
     c.rect(0, H - 32 * mm, W, 32 * mm, fill=1, stroke=0)
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 18)
@@ -1449,42 +1462,44 @@ def build_recibo_pdf(company_name: str, employee: dict, holerite: dict) -> bytes
     c.setFont("Helvetica", 9)
     c.drawRightString(right, H - 25 * mm, f"Emitido em {datetime.now(timezone.utc).strftime('%d/%m/%Y')}")
 
+
+def _recibo_parties(c, H, left, company_name, employee, holerite):
     y = H - 45 * mm
     c.setFillColor(colors.black)
-    c.setFont("Helvetica-Bold", 10)
-    c.drawString(left, y, "Empresa:")
-    c.setFont("Helvetica", 10)
-    c.drawString(left + 25 * mm, y, str(company_name or "-"))
-    y -= 6 * mm
-    c.setFont("Helvetica-Bold", 10)
-    c.drawString(left, y, "Funcionário:")
-    c.setFont("Helvetica", 10)
-    c.drawString(left + 25 * mm, y, f"{employee.get('name', '-')}  ({employee.get('email', '')})")
-    y -= 6 * mm
-    c.setFont("Helvetica-Bold", 10)
-    c.drawString(left, y, "Referência:")
-    c.setFont("Helvetica", 10)
-    c.drawString(left + 25 * mm, y, str(holerite.get("reference", "-")))
+    for label, value in (
+        ("Empresa:", str(company_name or "-")),
+        ("Funcionário:", f"{employee.get('name', '-')}  ({employee.get('email', '')})"),
+        ("Referência:", str(holerite.get("reference", "-"))),
+    ):
+        c.setFont("Helvetica-Bold", 10)
+        c.drawString(left, y, label)
+        c.setFont("Helvetica", 10)
+        c.drawString(left + 25 * mm, y, value)
+        y -= 6 * mm
+    return y
 
-    # Tabela de itens
-    y -= 12 * mm
-    c.setFillColor(NAVY)
+
+def _recibo_items(c, W, H, left, right, y):
+    y -= 6 * mm  # spacing after party block
+    c.setFillColor(_PDF_NAVY)
     c.rect(left, y - 2 * mm, right - left, 8 * mm, fill=1, stroke=0)
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 9)
     c.drawString(left + 3 * mm, y, "Descrição")
     c.drawString(left + 105 * mm, y, "Tipo")
     c.drawRightString(right - 3 * mm, y, "Valor")
-    y -= 8 * mm
+    return y - 8 * mm
 
+
+def _recibo_item_rows(c, W, H, left, right, y, items):
     c.setFont("Helvetica", 9)
-    for it in holerite.get("items", []):
+    for it in items:
         if it.get("type") == "info":
             continue
         c.setFillColor(colors.black)
         c.drawString(left + 3 * mm, y, str(it.get("label", "")))
         tipo = it.get("type", "")
-        c.setFillColor(GREEN if tipo == "provento" else colors.HexColor("#dc2626"))
+        c.setFillColor(_PDF_GREEN if tipo == "provento" else _PDF_RED)
         c.drawString(left + 105 * mm, y, "Provento" if tipo == "provento" else "Desconto")
         c.setFillColor(colors.black)
         c.drawRightString(right - 3 * mm, y, _fmt_brl(it.get("value", 0)))
@@ -1492,10 +1507,12 @@ def build_recibo_pdf(company_name: str, employee: dict, holerite: dict) -> bytes
         if y < 45 * mm:
             c.showPage()
             y = H - 30 * mm
+    return y
 
-    # Totais
+
+def _recibo_totals(c, left, right, y, holerite):
     y -= 4 * mm
-    c.setStrokeColor(GREY)
+    c.setStrokeColor(_PDF_GREY)
     c.line(left, y, right, y)
     y -= 8 * mm
     c.setFont("Helvetica", 10)
@@ -1505,14 +1522,29 @@ def build_recibo_pdf(company_name: str, employee: dict, holerite: dict) -> bytes
     c.drawString(left + 3 * mm, y, "Total de descontos")
     c.drawRightString(right - 3 * mm, y, _fmt_brl(holerite.get("deductions", 0)))
     y -= 9 * mm
-    c.setFillColor(GREEN)
+    c.setFillColor(_PDF_GREEN)
     c.rect(left, y - 2 * mm, right - left, 9 * mm, fill=1, stroke=0)
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 12)
     c.drawString(left + 3 * mm, y, "LÍQUIDO A RECEBER")
     c.drawRightString(right - 3 * mm, y, _fmt_brl(holerite.get("net", 0)))
 
-    c.setFillColor(GREY)
+
+def build_recibo_pdf(company_name: str, employee: dict, holerite: dict) -> bytes:
+    buf = io.BytesIO()
+    c = pdf_canvas.Canvas(buf, pagesize=A4)
+    W, H = A4
+    left, right = 20 * mm, W - 20 * mm
+    tipo_map = {"decimo": "Recibo de 13º Salário", "ferias": "Recibo de Férias"}
+    titulo = tipo_map.get(holerite.get("type", "mensal"), "Holerite / Recibo de Pagamento")
+
+    _recibo_header(c, W, H, left, right, titulo)
+    y = _recibo_parties(c, H, left, company_name, employee, holerite)
+    y = _recibo_items(c, W, H, left, right, y)
+    y = _recibo_item_rows(c, W, H, left, right, y, holerite.get("items", []))
+    _recibo_totals(c, left, right, y, holerite)
+
+    c.setFillColor(_PDF_GREY)
     c.setFont("Helvetica", 7)
     c.drawCentredString(W / 2, 15 * mm, "Documento gerado eletronicamente por Nexo Pessoas — este recibo não substitui documentos oficiais de RH/contabilidade.")
     c.showPage()
@@ -1785,6 +1817,36 @@ def _parse_num(v) -> float:
         return 0.0
 
 
+async def _reconcile_index(company_id: str, reference: str):
+    """Indexa holerites mensais da competência por e-mail e por nome."""
+    hols = await db.holerites.find({"company_id": company_id, "reference": reference,
+                                    "type": "mensal"}, {"_id": 0}).to_list(1000)
+    by_email, by_name = {}, {}
+    for h in hols:
+        emp = await db.users.find_one({"_id": ObjectId(h["employee_id"])}, {"name": 1, "email": 1})
+        if emp:
+            h["_emp_name"] = emp.get("name", "")
+            h["_emp_email"] = (emp.get("email") or "").lower()
+            by_email[h["_emp_email"]] = h
+            by_name[(emp.get("name") or "").strip().lower()] = h
+    return by_email, by_name
+
+
+def _reconcile_compare(h: dict, acc: dict, tol: float):
+    """Compara valores contábeis (acc) contra o sistema; retorna (fields, has_divergence)."""
+    sys_vals = {"inss": h.get("inss", 0), "irrf": h.get("irrf", 0),
+                "fgts": round(h.get("gross", 0) * 0.08, 2), "net": h.get("net", 0)}
+    fields = {}
+    has_div = False
+    for k in ("inss", "irrf", "fgts", "net"):
+        d = round(acc[k] - sys_vals[k], 2)
+        ok = abs(d) <= tol
+        if not ok:
+            has_div = True
+        fields[k] = {"system": sys_vals[k], "accounting": acc[k], "diff": d, "ok": ok}
+    return fields, has_div
+
+
 @api_router.post("/company/payroll/reconcile")
 async def reconcile_payroll(data: ReconcileInput, user: dict = Depends(require_role("company"))):
     import csv as csvmod
@@ -1800,16 +1862,7 @@ async def reconcile_payroll(data: ReconcileInput, user: dict = Depends(require_r
                     return row.get(orig)
         return None
 
-    hols = await db.holerites.find({"company_id": user["id"], "reference": data.reference,
-                                    "type": "mensal"}, {"_id": 0}).to_list(1000)
-    by_email, by_name = {}, {}
-    for h in hols:
-        emp = await db.users.find_one({"_id": ObjectId(h["employee_id"])}, {"name": 1, "email": 1})
-        if emp:
-            h["_emp_name"] = emp.get("name", "")
-            h["_emp_email"] = (emp.get("email") or "").lower()
-            by_email[h["_emp_email"]] = h
-            by_name[(emp.get("name") or "").strip().lower()] = h
+    by_email, by_name = await _reconcile_index(user["id"], data.reference)
 
     TOL = 0.5
     rows_out, total_div = [], 0
@@ -1828,16 +1881,7 @@ async def reconcile_payroll(data: ReconcileInput, user: dict = Depends(require_r
                              "message": "Sem holerite correspondente no sistema", "accounting": acc})
             total_div += 1
             continue
-        sys_vals = {"inss": h.get("inss", 0), "irrf": h.get("irrf", 0),
-                    "fgts": round(h.get("gross", 0) * 0.08, 2), "net": h.get("net", 0)}
-        diffs = {}
-        has_div = False
-        for k in ("inss", "irrf", "fgts", "net"):
-            d = round(acc[k] - sys_vals[k], 2)
-            ok = abs(d) <= TOL
-            if not ok:
-                has_div = True
-            diffs[k] = {"system": sys_vals[k], "accounting": acc[k], "diff": d, "ok": ok}
+        diffs, has_div = _reconcile_compare(h, acc, TOL)
         if has_div:
             total_div += 1
         rows_out.append({"employee": h.get("_emp_name") or email, "matched": True,

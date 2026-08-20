@@ -48,7 +48,14 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - **Bug corrigido no processo**: `data-testid={`contract-${i}`}`/`terminate-${i}` usavam `i` removido do `.map` → trocado para `e2.id`.
 - **`eval()`**: mantido como falso-positivo (nome `create_eval`), não alterado.
 - Verificado: compile limpo, smoke test (login empresa demo + abas Vagas/Funcionários renderizam), curl analytics OK.
-- PENDENTE (P1): refatoração de complexidade (funções grandes em server.py: `build_recibo_pdf`, `reconcile_payroll`; componentes React grandes) — adiada por risco de regressão em folha/PDF já testados.
+### 2026-06 — Refatoração de complexidade (P1) concluída (backend)
+- **`build_recibo_pdf`** dividido em helpers: `_recibo_header`, `_recibo_parties`, `_recibo_items`, `_recibo_item_rows`, `_recibo_totals` + constantes de cor `_PDF_*`. Comportamento de layout idêntico.
+- **`create_holerite`** extraiu `_holerite_benefit_deductions` (VT+coparticipação) e `_holerite_absences` (faltas não abonadas).
+- **`reconcile_payroll`** extraiu `_reconcile_index` (indexa por e-mail/nome) e `_reconcile_compare` (compara linha × sistema).
+- **`company_analytics`** extraiu `_finalize_department_rows` e `_analytics_summary`.
+- Regressão verificada por curl (empresa demo): holerite net 3692.83 (INSS 509.60/IRRF 347.57/VT/copart), recibo PDF `%PDF-` 200, reconcile detecta divergência IRRF Δ15.0, analytics totals ok. Sem mudança de comportamento.
+- Relatório de qualidade de código: 100% dos itens (React hooks, keys, Python vars, complexidade) endereçados; `eval()` mantido como falso-positivo.
+- Resend/ZapSign: usuário ainda não colou as chaves → seguem em fallback (e-mail "pendente" / assinatura interna). Colar `RESEND_API_KEY` e `ZAPSIGN_API_TOKEN` no backend/.env para ativar.
 
 ## Backlog priorizado
 ### 2026-06 — Importação de currículo + LinkedIn + regra de salário + preferências/push do ponto + ícone adaptativo
