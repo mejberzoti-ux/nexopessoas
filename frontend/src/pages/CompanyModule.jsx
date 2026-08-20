@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
 import { api, listFromCsv } from "@/lib/api";
+import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import { toast } from "sonner";
-import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy } from "lucide-react";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown } from "lucide-react";
 
 const TABS = [
   { id: "jobs", label: "Vagas & IA" },
@@ -267,30 +268,78 @@ function EmployeesTab() {
 
 function AtestadosTab() {
   const [ats, setAts] = useState([]);
-  useEffect(() => { api.get("/company/atestados").then((r) => setAts(r.data.atestados)); }, []);
+  const load = () => api.get("/company/atestados").then((r) => setAts(r.data.atestados));
+  useEffect(() => { load(); }, []);
+
+  const decide = async (id, decision, hours) => {
+    try {
+      await api.post(`/company/atestados/${id}/decision`, { decision, abono_hours: hours });
+      toast.success(decision === "abonado" ? `Abonado ${hours || 0}h` : "Atestado rejeitado");
+      load();
+    } catch (e) { toast.error("Erro ao decidir"); }
+  };
+
   return (
     <div className="space-y-3 max-w-3xl" data-testid="company-atestados-tab">
       {ats.length === 0 && <p className="text-sm text-[#667085]">Nenhum atestado recebido.</p>}
-      {ats.map((a, i) => (
-        <Card key={i}>
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="font-semibold text-[#173B67]">{a.employee_name}</p>
-              <p className="text-sm text-[#667085]">{a.start_date} → {a.end_date} · {a.reason}</p>
-              {a.note && <p className="text-sm text-[#263238] mt-1">{a.note}</p>}
+      {ats.map((a, i) => {
+        const ai = a.ai_analysis || {};
+        const suggested = ai.suggested_abono_hours || 0;
+        return (
+          <Card key={i} data-testid={`company-atestado-${i}`}>
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex-1">
+                <p className="font-semibold text-[#173B67]">{a.employee_name}</p>
+                <p className="text-sm text-[#667085]">{a.start_date || "?"} → {a.end_date || "?"} · {a.reason || "—"}</p>
+                {a.note && <p className="text-sm text-[#263238] mt-1">{a.note}</p>}
+                {ai && !ai.error && (ai.days || ai.suggested_abono_hours || ai.recommendation) && (
+                  <div className="mt-2 rounded-xl bg-[#7257C7]/5 border border-[#7257C7]/20 p-3">
+                    <p className="text-xs font-semibold text-[#7257C7] flex items-center gap-1.5"><Sparkles className="h-3.5 w-3.5" /> Leitura da IA</p>
+                    <p className="text-sm text-[#263238] mt-0.5">
+                      {ai.days ? `${ai.days} dia(s)` : ""} · abono sugerido <b>{suggested}h</b>
+                      {ai.confidence != null && <span className="text-[#667085]"> · confiança {ai.confidence}%</span>}
+                    </p>
+                    {ai.recommendation && <p className="text-sm text-[#263238] mt-0.5">{ai.recommendation}</p>}
+                  </div>
+                )}
+              </div>
+              <span className="text-xs rounded-full px-2 py-1 font-semibold whitespace-nowrap"
+                style={{ backgroundColor: a.status === "abonado" ? "#20B48620" : a.status === "rejeitado" ? "#E9826E20" : "#7257C720",
+                         color: a.status === "abonado" ? "#20B486" : a.status === "rejeitado" ? "#E9826E" : "#7257C7" }}>
+                {a.status}{a.abono_hours ? ` · ${a.abono_hours}h` : ""}
+              </span>
             </div>
-            <span className="text-xs rounded-full bg-[#7257C7]/10 text-[#7257C7] px-2 py-1 font-semibold">{a.status}</span>
-          </div>
-        </Card>
-      ))}
+            {a.status === "em_analise" && (
+              <div className="mt-3 flex gap-2">
+                <Btn data-testid={`atestado-approve-${i}`} onClick={() => decide(a.id, "abonado", suggested)} variant="accent">
+                  <Check className="h-4 w-4" /> Abonar {suggested ? `${suggested}h` : ""}
+                </Btn>
+                <Btn data-testid={`atestado-reject-${i}`} onClick={() => decide(a.id, "rejeitado")} variant="ghost">
+                  <X className="h-4 w-4" /> Rejeitar
+                </Btn>
+              </div>
+            )}
+          </Card>
+        );
+      })}
     </div>
   );
 }
 
+const PLAN_META = { basico: "Básico", intermediario: "Intermediário", avancado: "Avançado" };
+
 export default function CompanyModule() {
   const [tab, setTab] = useState("jobs");
+  const { user } = useAuth();
+  const active = user?.plan_status === "active";
+  const badge = (
+    <span data-testid="plan-badge" className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs font-semibold ${
+      active ? "bg-[#20B486]/10 text-[#20B486]" : "bg-slate-100 text-[#667085]"}`}>
+      <Crown className="h-3.5 w-3.5" /> {active ? `Plano ${PLAN_META[user.plan] || user.plan}` : "Sem plano ativo"}
+    </span>
+  );
   return (
-    <ModuleShell title="Painel da Empresa" tabs={TABS} active={tab} onTab={setTab}>
+    <ModuleShell title="Painel da Empresa" tabs={TABS} active={tab} onTab={setTab} right={badge}>
       {tab === "jobs" && <JobsTab />}
       {tab === "pool" && <PoolTab />}
       {tab === "employees" && <EmployeesTab />}

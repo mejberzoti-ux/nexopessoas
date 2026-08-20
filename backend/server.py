@@ -4,15 +4,17 @@ from pathlib import Path
 ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
-from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends
+from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, Header, Query
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from bson import ObjectId
 import os
 import re
 import json
+import base64
 import logging
 import uuid
+import requests
 from pydantic import BaseModel, Field, EmailStr
 from typing import List, Optional
 from datetime import datetime, timezone, timedelta
@@ -258,14 +260,63 @@ async def get_plans():
     return {"plans": PLANS}
 
 
-# ================= AI HELPER =================
-async def ai_json(system: str, prompt: str, model=("anthropic", "claude-sonnet-4-6")):
-    from emergentintegrations.llm.chat import LlmChat, UserMessage
-    chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=str(uuid.uuid4()),
-                   system_message=system).with_model(*model)
-    resp = await chat.send_message(UserMessage(text=prompt))
-    text = resp if isinstance(resp, str) else getattr(resp, "text", str(resp))
-    text = text.strip()
+# ================= OBJECT STORAGE =================
+STORAGE_BASE = (os.environ.get("INTEGRATION_PROXY_URL") or "").strip() or "https://integrations.emergentagent.com"
+STORAGE_URL = STORAGE_BASE.rstrip("/") + "/objstore/api/v1/storage"
+APP_NAME = "nexopessoas"
+storage_key = None
+
+
+def init_storage(force: bool = False):
+    global storage_key
+    if storage_key and not force:
+        return storage_key
+    resp = requests.post(f"{STORAGE_URL}/init", json={"emergent_key": EMERGENT_LLM_KEY}, timeout=30)
+    resp.raise_for_status()
+    storage_key = resp.json()["storage_key"]
+    return storage_key
+
+
+def put_object(path: str, data: bytes, content_type: str) -> dict:
+    key = init_storage()
+    resp = requests.put(f"{STORAGE_URL}/objects/{path}",
+                        headers={"X-Storage-Key": key, "Content-Type": content_type},
+                        data=data, timeout=120)
+    if resp.status_code == 404:
+        key = init_storage(force=True)
+        resp = requests.put(f"{STORAGE_URL}/objects/{path}",
+                            headers={"X-Storage-Key": key, "Content-Type": content_type},
+                            data=data, timeout=120)
+    resp.raise_for_status()
+    return resp.json()
+
+
+def get_object(path: str):
+    key = init_storage()
+    resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    if resp.status_code == 404:
+        key = init_storage(force=True)
+        resp = requests.get(f"{STORAGE_URL}/objects/{path}", headers={"X-Storage-Key": key}, timeout=60)
+    resp.raise_for_status()
+    return resp.content, resp.headers.get("Content-Type", "application/octet-stream")
+
+
+def strip_b64(s: str) -> str:
+    if not s:
+        return ""
+    return s.split(",", 1)[1] if s.startswith("data:") else s
+
+
+def save_image_b64(user_id: str, b64: str, kind: str) -> str:
+    raw = base64.b64decode(strip_b64(b64))
+    path = f"{APP_NAME}/{kind}/{user_id}/{uuid.uuid4()}.jpg"
+    put_object(path, raw, "image/jpeg")
+    return path
+
+
+# ================= AI HELPERS =================
+def _extract_json(text: str):
+    text = (text if isinstance(text, str) else str(text)).strip()
     m = re.search(r"```(?:json)?\s*(.*?)```", text, re.DOTALL)
     if m:
         text = m.group(1).strip()
@@ -277,6 +328,51 @@ async def ai_json(system: str, prompt: str, model=("anthropic", "claude-sonnet-4
         elif s != -1:
             text = text[s:e + 1]
     return json.loads(text)
+
+
+async def ai_json(system: str, prompt: str, model=("anthropic", "claude-sonnet-4-6")):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage
+    chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=str(uuid.uuid4()),
+                   system_message=system).with_model(*model)
+    resp = await chat.send_message(UserMessage(text=prompt))
+    text = resp if isinstance(resp, str) else getattr(resp, "text", str(resp))
+    return _extract_json(text)
+
+
+async def ai_vision_json(system: str, prompt: str, images_b64: list, model=("openai", "gpt-5.4")):
+    from emergentintegrations.llm.chat import LlmChat, UserMessage, ImageContent
+    chat = LlmChat(api_key=EMERGENT_LLM_KEY, session_id=str(uuid.uuid4()),
+                   system_message=system).with_model(*model)
+    contents = [ImageContent(image_base64=strip_b64(b)) for b in images_b64 if b]
+    resp = await chat.send_message(UserMessage(text=prompt, file_contents=contents))
+    text = resp if isinstance(resp, str) else getattr(resp, "text", str(resp))
+    return _extract_json(text)
+
+
+# ================= PLANS GATING =================
+PLAN_LEVELS = {"basico": 1, "intermediario": 2, "avancado": 3}
+LOOKUP_TO_PLAN = {
+    "basico": "basico", "inter": "intermediario", "avancado": "avancado",
+}
+
+
+def plan_from_lookup(lookup_key: str) -> str:
+    for prefix, plan in LOOKUP_TO_PLAN.items():
+        if lookup_key.startswith(prefix):
+            return plan
+    return "basico"
+
+
+def company_plan_level(user: dict) -> int:
+    if user.get("plan_status") != "active":
+        return 0
+    return PLAN_LEVELS.get(user.get("plan", ""), 0)
+
+
+async def set_company_plan(user_id: str, lookup_key: str):
+    plan = plan_from_lookup(lookup_key)
+    await db.users.update_one({"_id": ObjectId(user_id)},
+                              {"$set": {"plan": plan, "plan_status": "active"}})
 
 
 def resume_to_text(u: dict, r: dict) -> str:
@@ -334,6 +430,92 @@ async def talent_pool(user: dict = Depends(require_role("company", "admin"))):
     return {"candidates": pool}
 
 
+# ================= GAMES (candidate) =================
+GAME_QUESTIONS = [
+    {"id": "q1", "text": "Um prazo importante está apertado. O que fala mais alto em você?",
+     "options": [{"label": "Organizo um plano e priorizo tarefas", "dim": "execucao"},
+                 {"label": "Reúno o time para dividir o trabalho", "dim": "colaboracao"},
+                 {"label": "Analiso os riscos antes de agir", "dim": "analitico"},
+                 {"label": "Assumo a frente e distribuo funções", "dim": "lideranca"}]},
+    {"id": "q2", "text": "Ao aprender algo novo, você prefere:",
+     "options": [{"label": "Testar na prática rapidamente", "dim": "adaptabilidade"},
+                 {"label": "Estudar a fundo antes", "dim": "analitico"},
+                 {"label": "Aprender junto com colegas", "dim": "colaboracao"},
+                 {"label": "Ensinar enquanto aprendo", "dim": "comunicacao"}]},
+    {"id": "q3", "text": "Um colega discorda da sua ideia. Você:",
+     "options": [{"label": "Ouço e busco um meio-termo", "dim": "colaboracao"},
+                 {"label": "Apresento dados que sustentam minha ideia", "dim": "analitico"},
+                 {"label": "Explico com clareza meu ponto de vista", "dim": "comunicacao"},
+                 {"label": "Proponho testarmos as duas opções", "dim": "adaptabilidade"}]},
+    {"id": "q4", "text": "O que te motiva mais no trabalho?",
+     "options": [{"label": "Entregar resultados concretos", "dim": "execucao"},
+                 {"label": "Resolver problemas complexos", "dim": "analitico"},
+                 {"label": "Inspirar e guiar pessoas", "dim": "lideranca"},
+                 {"label": "Construir relações e conexões", "dim": "comunicacao"}]},
+    {"id": "q5", "text": "Diante de uma mudança inesperada, você:",
+     "options": [{"label": "Adapto o plano rapidamente", "dim": "adaptabilidade"},
+                 {"label": "Mantenho a equipe alinhada", "dim": "lideranca"},
+                 {"label": "Reavalio os dados e ajusto", "dim": "analitico"},
+                 {"label": "Foco em manter as entregas", "dim": "execucao"}]},
+    {"id": "q6", "text": "Em um projeto em grupo, seu papel natural é:",
+     "options": [{"label": "Coordenar e delegar", "dim": "lideranca"},
+                 {"label": "Facilitar a comunicação", "dim": "comunicacao"},
+                 {"label": "Executar com qualidade", "dim": "execucao"},
+                 {"label": "Apoiar e integrar o time", "dim": "colaboracao"}]},
+]
+DIM_LABELS = {"execucao": "Execução", "colaboracao": "Colaboração", "analitico": "Analítico",
+              "lideranca": "Liderança", "adaptabilidade": "Adaptabilidade", "comunicacao": "Comunicação"}
+
+
+class GameAnswers(BaseModel):
+    answers: List[dict]  # [{"id": "q1", "option": 0}]
+
+
+@api_router.get("/games/questions")
+async def game_questions(user: dict = Depends(require_role("candidate"))):
+    qs = [{"id": q["id"], "text": q["text"], "options": [o["label"] for o in q["options"]]}
+          for q in GAME_QUESTIONS]
+    return {"questions": qs}
+
+
+@api_router.post("/games/submit")
+async def game_submit(data: GameAnswers, user: dict = Depends(require_role("candidate"))):
+    qmap = {q["id"]: q for q in GAME_QUESTIONS}
+    scores = {d: 0 for d in DIM_LABELS}
+    for a in data.answers:
+        q = qmap.get(a.get("id"))
+        if not q:
+            continue
+        idx = a.get("option", 0)
+        if 0 <= idx < len(q["options"]):
+            scores[q["options"][idx]["dim"]] += 1
+    total = sum(scores.values()) or 1
+    traits = {DIM_LABELS[d]: round(v / total * 100) for d, v in scores.items()}
+    top = sorted(traits.items(), key=lambda x: -x[1])[:3]
+    resume = await db.resumes.find_one({"user_id": user["id"]}, {"_id": 0}) or {}
+    try:
+        ai = await ai_json(
+            "Você é um orientador de carreira. Gere um perfil comportamental positivo e responsável, "
+            "sem rótulos definitivos. Responda só JSON.",
+            f"Traços (0-100): {json.dumps(traits, ensure_ascii=False)}. "
+            f"Currículo resumido: {resume.get('headline','')} - habilidades: {', '.join(resume.get('skills',[]))}. "
+            "Retorne {\"profile_label\": str (ex: 'Executor Colaborativo'), \"summary\": str (2 frases), "
+            "\"suggested_skills\": [str] (até 6 competências para enriquecer o currículo), "
+            "\"career_tips\": [str] (até 3 dicas)}.")
+    except Exception as e:
+        ai = {"profile_label": top[0][0] if top else "Perfil", "summary": "Perfil gerado a partir do jogo.",
+              "suggested_skills": [], "career_tips": []}
+    profile = {"traits": traits, "top": [t[0] for t in top], **ai,
+               "completed_at": datetime.now(timezone.utc).isoformat()}
+    merged_skills = list(dict.fromkeys((resume.get("skills", []) or []) + ai.get("suggested_skills", [])))
+    await db.resumes.update_one({"user_id": user["id"]},
+        {"$set": {"behavioral_profile": profile, "skills": merged_skills,
+                  "games_completed": True, "candidate_name": user["name"],
+                  "updated_at": datetime.now(timezone.utc).isoformat()}}, upsert=True)
+    return {"message": "Perfil gerado e currículo enriquecido!", "profile": profile,
+            "added_skills": ai.get("suggested_skills", [])}
+
+
 # ================= JOBS =================
 class JobInput(BaseModel):
     title: str
@@ -346,8 +528,16 @@ class JobInput(BaseModel):
     salary_range: str = ""
 
 
+JOB_LIMITS = {0: 1, 1: 3, 2: 15, 3: 100000}
+
+
 @api_router.post("/jobs")
 async def create_job(data: JobInput, user: dict = Depends(require_role("company"))):
+    level = company_plan_level(user)
+    count = await db.jobs.count_documents({"company_id": user["id"], "status": "open"})
+    if count >= JOB_LIMITS.get(level, 1):
+        raise HTTPException(402, f"Limite de vagas do seu plano atingido ({JOB_LIMITS.get(level,1)}). "
+                                 f"Faça upgrade para publicar mais vagas.")
     doc = data.model_dump()
     doc.update({"id": str(uuid.uuid4()), "company_id": user["id"], "company_name": user["name"],
                 "status": "open", "created_at": datetime.now(timezone.utc).isoformat()})
@@ -411,6 +601,8 @@ async def job_applicants(job_id: str, user: dict = Depends(require_role("company
 # ---- AI adherence: suggest candidates from talent pool ----
 @api_router.post("/jobs/{job_id}/ai-suggest")
 async def ai_suggest(job_id: str, user: dict = Depends(require_role("company", "admin"))):
+    if user["role"] == "company" and company_plan_level(user) < 1:
+        raise HTTPException(402, "A análise por IA exige um plano ativo. Assine um plano para desbloquear.")
     job = await db.jobs.find_one({"id": job_id})
     if not job:
         raise HTTPException(404, "Vaga não encontrada")
@@ -458,6 +650,9 @@ class EmployeeInput(BaseModel):
 
 @api_router.post("/company/employees")
 async def add_employee(data: EmployeeInput, user: dict = Depends(require_role("company"))):
+    if company_plan_level(user) < 2:
+        raise HTTPException(402, "A gestão de funcionários (ponto, holerite, atestado) exige o plano "
+                                 "Intermediário ou superior.")
     email = data.email.lower()
     if await db.users.find_one({"email": email}):
         raise HTTPException(400, "E-mail já cadastrado")
@@ -481,22 +676,75 @@ async def list_employees(user: dict = Depends(require_role("company"))):
 
 
 # ================= PONTO (employee) =================
+class FaceEnrollInput(BaseModel):
+    image_base64: str
+
+
 class PontoInput(BaseModel):
     type: str  # entrada | saida | intervalo
     lat: Optional[float] = None
     lng: Optional[float] = None
     address: str = ""
+    selfie_base64: str = ""
+
+
+@api_router.get("/ponto/face-status")
+async def face_status(user: dict = Depends(require_role("employee"))):
+    u = await db.users.find_one({"_id": ObjectId(user["id"])})
+    return {"enrolled": bool(u.get("face_ref_path"))}
+
+
+@api_router.post("/ponto/enroll-face")
+async def enroll_face(data: FaceEnrollInput, user: dict = Depends(require_role("employee"))):
+    # Validate a real face is present (with liveness) before enrolling
+    try:
+        check = await ai_vision_json(
+            "Você valida fotos de rosto para cadastro biométrico de ponto. Responda só JSON.",
+            "A imagem contém um rosto humano nítido, único e é uma pessoa real (não foto de tela/papel)? "
+            "Retorne {\"face\": bool, \"live\": bool, \"reason\": str}.",
+            [data.image_base64])
+    except Exception as e:
+        raise HTTPException(500, f"Falha ao validar rosto: {e}")
+    if not check.get("face"):
+        raise HTTPException(400, f"Rosto não detectado: {check.get('reason','')}")
+    path = save_image_b64(user["id"], data.image_base64, "faces")
+    await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"face_ref_path": path}})
+    return {"message": "Rosto cadastrado com sucesso", "live": check.get("live", True)}
 
 
 @api_router.post("/ponto")
 async def register_ponto(data: PontoInput, user: dict = Depends(require_role("employee"))):
+    u = await db.users.find_one({"_id": ObjectId(user["id"])})
+    face_check = None
+    if u.get("face_ref_path"):
+        if not data.selfie_base64:
+            raise HTTPException(400, "Selfie obrigatória para o reconhecimento facial do ponto.")
+        try:
+            ref_bytes, _ = get_object(u["face_ref_path"])
+            ref_b64 = base64.b64encode(ref_bytes).decode()
+            face_check = await ai_vision_json(
+                "Você é um sistema de reconhecimento facial para registro de ponto. "
+                "A IMAGEM 1 é o rosto cadastrado (referência) e a IMAGEM 2 é a selfie do momento. Responda só JSON.",
+                "Compare as duas imagens. Retorne {\"same_person\": bool, \"confidence\": int (0-100), "
+                "\"live\": bool (a IMAGEM 2 é uma pessoa real, não foto de tela/papel), \"reason\": str}.",
+                [ref_b64, data.selfie_base64])
+        except HTTPException:
+            raise
+        except Exception as e:
+            raise HTTPException(500, f"Falha na verificação facial: {e}")
+        if not face_check.get("same_person"):
+            raise HTTPException(400, "Verificação facial falhou: " + face_check.get("reason", "o rosto não confere com o cadastro"))
+    selfie_path = save_image_b64(user["id"], data.selfie_base64, "ponto_selfies") if data.selfie_base64 else None
     doc = {"id": str(uuid.uuid4()), "employee_id": user["id"], "employee_name": user["name"],
            "company_id": user.get("company_id"), "type": data.type,
            "lat": data.lat, "lng": data.lng, "address": data.address,
+           "selfie_path": selfie_path, "face_verified": bool(face_check and face_check.get("same_person")),
+           "face_confidence": face_check.get("confidence") if face_check else None,
+           "liveness_ok": face_check.get("live") if face_check else None,
            "timestamp": datetime.now(timezone.utc).isoformat()}
     await db.ponto_records.insert_one(dict(doc))
     doc.pop("_id", None)
-    return {"message": "Ponto registrado", "record": doc}
+    return {"message": "Ponto registrado", "record": doc, "face_check": face_check}
 
 
 @api_router.get("/ponto/me")
@@ -536,19 +784,38 @@ async def my_holerites(user: dict = Depends(require_role("employee"))):
 
 # ================= ATESTADO =================
 class AtestadoInput(BaseModel):
-    start_date: str
-    end_date: str
+    start_date: str = ""
+    end_date: str = ""
     reason: str = ""
     note: str = ""
-    image_url: str = ""
+    image_base64: str = ""
 
 
 @api_router.post("/atestado")
 async def submit_atestado(data: AtestadoInput, user: dict = Depends(require_role("employee"))):
+    image_path = None
+    ai_analysis = None
+    if data.image_base64:
+        image_path = save_image_b64(user["id"], data.image_base64, "atestados")
+        try:
+            ai_analysis = await ai_vision_json(
+                "Você é um assistente de RH/DP que lê atestados médicos brasileiros. Responda só JSON.",
+                "Leia a foto do atestado médico e retorne {\"start_date\": \"YYYY-MM-DD\", "
+                "\"end_date\": \"YYYY-MM-DD\", \"days\": int, \"cid\": str, \"doctor\": str, "
+                "\"suggested_abono_hours\": number (dias x 8), \"valid\": bool (parece um atestado legítimo), "
+                "\"confidence\": int (0-100), \"recommendation\": str (recomendação curta ao RH)}. "
+                "Se um campo não for legível, use string vazia ou 0.",
+                [data.image_base64])
+        except Exception as e:
+            logging.exception("atestado ai failed")
+            ai_analysis = {"error": str(e)}
     doc = {"id": str(uuid.uuid4()), "employee_id": user["id"], "employee_name": user["name"],
-           "company_id": user.get("company_id"), "start_date": data.start_date, "end_date": data.end_date,
-           "reason": data.reason, "note": data.note, "image_url": data.image_url,
-           "status": "em_analise", "created_at": datetime.now(timezone.utc).isoformat()}
+           "company_id": user.get("company_id"),
+           "start_date": data.start_date or (ai_analysis or {}).get("start_date", ""),
+           "end_date": data.end_date or (ai_analysis or {}).get("end_date", ""),
+           "reason": data.reason, "note": data.note, "image_path": image_path,
+           "ai_analysis": ai_analysis, "status": "em_analise", "abono_hours": None,
+           "created_at": datetime.now(timezone.utc).isoformat()}
     await db.atestados.insert_one(dict(doc))
     doc.pop("_id", None)
     return {"message": "Atestado enviado", "atestado": doc}
@@ -564,6 +831,33 @@ async def my_atestados(user: dict = Depends(require_role("employee"))):
 async def company_atestados(user: dict = Depends(require_role("company"))):
     recs = await db.atestados.find({"company_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
     return {"atestados": recs}
+
+
+class AtestadoDecision(BaseModel):
+    decision: str  # abonado | rejeitado
+    abono_hours: Optional[float] = None
+
+
+@api_router.post("/company/atestados/{atestado_id}/decision")
+async def decide_atestado(atestado_id: str, data: AtestadoDecision, user: dict = Depends(require_role("company"))):
+    at = await db.atestados.find_one({"id": atestado_id, "company_id": user["id"]})
+    if not at:
+        raise HTTPException(404, "Atestado não encontrado")
+    status = "abonado" if data.decision == "abonado" else "rejeitado"
+    await db.atestados.update_one({"id": atestado_id},
+        {"$set": {"status": status, "abono_hours": data.abono_hours if status == "abonado" else 0,
+                  "decided_at": datetime.now(timezone.utc).isoformat()}})
+    return {"message": f"Atestado {status}", "status": status, "abono_hours": data.abono_hours}
+
+
+# ================= FILE DOWNLOAD =================
+@api_router.get("/files/{path:path}")
+async def download_file(path: str, user: dict = Depends(get_current_user)):
+    try:
+        data, content_type = get_object(path)
+    except Exception:
+        raise HTTPException(404, "Arquivo não encontrado")
+    return Response(content=data, media_type=content_type)
 
 
 # ================= FEED =================
@@ -676,6 +970,8 @@ async def get_status(session_id: str):
                               "stripe_subscription_id": s.subscription,
                               "stripe_payment_intent_id": s.payment_intent,
                               "updated_at": datetime.now(timezone.utc).isoformat()}})
+                if record.get("user_id") and record.get("lookup_key"):
+                    await set_company_plan(record["user_id"], record["lookup_key"])
                 record = await db.payment_transactions.find_one({"session_id": session_id})
         except stripe.error.StripeError:
             pass
@@ -699,6 +995,12 @@ async def stripe_webhook(request: Request):
             {"$set": {"status": "completed", "payment_status": obj.get("payment_status", "paid"),
                       "stripe_subscription_id": obj.get("subscription"),
                       "stripe_payment_intent_id": obj.get("payment_intent"), "updated_at": now}})
+        meta = obj.get("metadata", {}) or {}
+        if meta.get("user_id") and meta.get("lookup_key"):
+            try:
+                await set_company_plan(meta["user_id"], meta["lookup_key"])
+            except Exception:
+                pass
     elif t == "checkout.session.async_payment_succeeded":
         await db.payment_transactions.update_one({"session_id": obj["id"]},
             {"$set": {"payment_status": "paid", "updated_at": now}})
@@ -736,6 +1038,11 @@ async def startup():
     await db.resumes.create_index("user_id", unique=True)
     await db.jobs.create_index("id", unique=True)
     await db.posts.create_index("id", unique=True)
+    try:
+        init_storage()
+        logger.info("Object storage initialized")
+    except Exception as e:
+        logging.error(f"Storage init failed: {e}")
     await seed_admin()
 
 

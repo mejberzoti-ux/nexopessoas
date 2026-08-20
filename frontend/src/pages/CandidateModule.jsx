@@ -2,10 +2,11 @@ import { useEffect, useState } from "react";
 import { api, listFromCsv, linesToList } from "@/lib/api";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import { toast } from "sonner";
-import { Save, MapPin, Briefcase, Check, Loader2, Sparkles } from "lucide-react";
+import { Save, MapPin, Briefcase, Check, Loader2, Sparkles, Gamepad2, Trophy, ArrowRight } from "lucide-react";
 
 const TABS = [
   { id: "resume", label: "Meu Currículo" },
+  { id: "games", label: "Jogos" },
   { id: "jobs", label: "Vagas" },
 ];
 
@@ -129,7 +130,118 @@ export default function CandidateModule() {
   const [tab, setTab] = useState("resume");
   return (
     <ModuleShell title="Portal do Candidato" tabs={TABS} active={tab} onTab={setTab}>
-      {tab === "resume" ? <ResumeTab /> : <JobsTab />}
+      {tab === "resume" && <ResumeTab />}
+      {tab === "games" && <GamesTab />}
+      {tab === "jobs" && <JobsTab />}
     </ModuleShell>
+  );
+}
+
+function GamesTab() {
+  const [questions, setQuestions] = useState([]);
+  const [step, setStep] = useState(0);
+  const [answers, setAnswers] = useState({});
+  const [result, setResult] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  useEffect(() => { api.get("/games/questions").then((r) => setQuestions(r.data.questions)); }, []);
+
+  const choose = (qid, idx) => {
+    setAnswers({ ...answers, [qid]: idx });
+    if (step < questions.length - 1) setTimeout(() => setStep(step + 1), 200);
+  };
+
+  const submit = async () => {
+    setLoading(true);
+    try {
+      const payload = { answers: Object.entries(answers).map(([id, option]) => ({ id, option })) };
+      const { data } = await api.post("/games/submit", payload);
+      setResult(data);
+      toast.success(data.message);
+    } catch (e) { toast.error("Erro ao gerar perfil"); }
+    finally { setLoading(false); }
+  };
+
+  if (result) {
+    const p = result.profile;
+    return (
+      <div className="max-w-2xl" data-testid="games-result">
+        <Card>
+          <div className="flex items-center gap-3">
+            <div className="h-14 w-14 rounded-2xl bg-[#7257C7]/10 flex items-center justify-center">
+              <Trophy className="h-7 w-7 text-[#7257C7]" />
+            </div>
+            <div>
+              <p className="text-xs font-semibold text-[#7257C7] uppercase tracking-wide">Seu perfil</p>
+              <h3 className="font-display text-2xl font-extrabold text-[#173B67]">{p.profile_label}</h3>
+            </div>
+          </div>
+          <p className="mt-3 text-sm text-[#263238]">{p.summary}</p>
+          <div className="mt-5 space-y-2">
+            {Object.entries(p.traits).sort((a, b) => b[1] - a[1]).map(([k, v]) => (
+              <div key={k}>
+                <div className="flex justify-between text-xs text-[#667085] mb-0.5"><span>{k}</span><span>{v}%</span></div>
+                <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
+                  <div className="h-full rounded-full bg-gradient-to-r from-[#7257C7] to-[#2C75B9]" style={{ width: `${v}%` }} />
+                </div>
+              </div>
+            ))}
+          </div>
+          {result.added_skills?.length > 0 && (
+            <div className="mt-5 rounded-xl bg-[#20B486]/5 border border-[#20B486]/20 p-4">
+              <p className="text-sm font-semibold text-[#20B486] flex items-center gap-1.5"><Sparkles className="h-4 w-4" /> Habilidades adicionadas ao seu currículo</p>
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {result.added_skills.map((s, i) => <span key={i} className="rounded-full bg-white border border-[#20B486]/30 px-2 py-0.5 text-xs text-[#263238]">{s}</span>)}
+              </div>
+            </div>
+          )}
+          <div className="mt-5"><Btn data-testid="games-restart" onClick={() => { setResult(null); setStep(0); setAnswers({}); }} variant="ghost">Refazer jogo</Btn></div>
+        </Card>
+      </div>
+    );
+  }
+
+  if (questions.length === 0) return <p className="text-sm text-[#667085]">Carregando jogo...</p>;
+
+  const q = questions[step];
+  const answeredAll = Object.keys(answers).length === questions.length;
+
+  return (
+    <div className="max-w-2xl" data-testid="games-tab">
+      <Card>
+        <div className="flex items-center gap-2 text-[#7257C7] mb-3">
+          <Gamepad2 className="h-5 w-5" />
+          <span className="text-sm font-semibold">Jogo do Perfil · {step + 1}/{questions.length}</span>
+        </div>
+        <div className="h-2 rounded-full bg-slate-100 overflow-hidden mb-5">
+          <div className="h-full rounded-full bg-[#7257C7] transition-all" style={{ width: `${((step + 1) / questions.length) * 100}%` }} />
+        </div>
+        <h3 className="font-display text-xl font-bold text-[#173B67]">{q.text}</h3>
+        <div className="mt-4 grid gap-2">
+          {q.options.map((opt, i) => (
+            <button
+              key={i}
+              data-testid={`game-option-${i}`}
+              onClick={() => choose(q.id, i)}
+              className={`text-left rounded-xl border px-4 py-3 text-sm transition-colors ${
+                answers[q.id] === i ? "border-[#7257C7] bg-[#7257C7]/5 text-[#173B67] font-semibold" : "border-slate-200 hover:border-[#7257C7]/50"
+              }`}
+            >
+              {opt}
+            </button>
+          ))}
+        </div>
+        <div className="mt-5 flex justify-between">
+          <Btn variant="ghost" onClick={() => setStep(Math.max(0, step - 1))} disabled={step === 0}>Voltar</Btn>
+          {step < questions.length - 1 ? (
+            <Btn variant="purple" onClick={() => setStep(step + 1)} disabled={answers[q.id] === undefined}>Próxima <ArrowRight className="h-4 w-4" /></Btn>
+          ) : (
+            <Btn data-testid="games-submit" variant="accent" onClick={submit} disabled={!answeredAll || loading}>
+              {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trophy className="h-4 w-4" />} Ver meu perfil
+            </Btn>
+          )}
+        </div>
+      </Card>
+    </div>
   );
 }

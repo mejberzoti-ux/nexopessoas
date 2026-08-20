@@ -42,6 +42,14 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
 ## Backlog priorizado
+### 2026-06 — Ponto Facial + Atestado IA + Gating + Jogos
+- Ponto facial: cadastro de rosto + verificação por IA (visão gpt-5.4) comparando selfie x referência, com confiança e prova de vida (não bloqueante). GPS mantido. Object storage para imagens.
+- Atestado inteligente: upload de foto, IA extrai datas/dias/CID/abono sugerido + recomendação; empresa abona/rejeita (POST /company/atestados/{id}/decision).
+- Bloqueio por plano: plano ativado no pagamento (webhook/status → set_company_plan). Gating: limite de vagas por nível, IA exige plano, funcionários exigem Intermediário+. Badge de plano no painel.
+- Jogos do candidato: quiz de 6 perguntas → traços comportamentais + IA gera perfil/dicas + enriquece currículo com habilidades sugeridas.
+- Verificado com dados reais: facial 99%/bloqueio, atestado (3 dias, CID J11, 24h), gating 402, jogos UI.
+- Object storage Emergent (APP_NAME=nexopessoas). Visão via EMERGENT_LLM_KEY (gpt-5.4).
+
 ### P0 (próximas etapas)
 - Gating de funcionalidades por plano (assinatura ativa da empresa).
 - Currículo: upload PDF/DOCX + extração por IA (object storage).

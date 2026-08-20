@@ -13,3 +13,11 @@ export const listFromCsv = (s) =>
 
 export const linesToList = (s) =>
   s.split("\n").map((x) => x.trim()).filter(Boolean);
+
+export const fileToBase64 = (file) =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = reject;
+    reader.readAsDataURL(file);
+  });

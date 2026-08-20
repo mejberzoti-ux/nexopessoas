@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
+import { useAuth } from "@/context/AuthContext";
 import { Check, Sparkles, Loader2, Zap } from "lucide-react";
 
 const BACKEND_URL = process.env.REACT_APP_BACKEND_URL;
@@ -29,6 +30,7 @@ export default function Pricing() {
   const [cycle, setCycle] = useState("anual");
   const [loadingKey, setLoadingKey] = useState(null);
   const navigate = useNavigate();
+  const { user } = useAuth();
 
   useEffect(() => {
     axios.get(`${API}/plans`).then((r) => setPlans(r.data.plans)).catch(console.error);
@@ -41,6 +43,7 @@ export default function Pricing() {
       const { data } = await axios.post(`${API}/payments/checkout`, {
         lookup_key: price.lookup_key,
         origin_url: window.location.origin,
+        user_id: user && user.id ? user.id : null,
       });
       window.location.href = data.checkout_url;
     } catch (e) {

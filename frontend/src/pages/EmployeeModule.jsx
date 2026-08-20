@@ -1,9 +1,10 @@
 import { useEffect, useState } from "react";
-import { api, brl } from "@/lib/api";
+import { api, brl, fileToBase64 } from "@/lib/api";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
+import CameraCapture from "@/components/CameraCapture";
 import { toast } from "sonner";
-import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2 } from "lucide-react";
+import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2, ScanFace, Sparkles, ShieldCheck } from "lucide-react";
 
 const TABS = [
   { id: "ponto", label: "Ponto" },
@@ -15,24 +16,55 @@ const TABS = [
 function PontoTab() {
   const [records, setRecords] = useState([]);
   const [loading, setLoading] = useState(false);
+  const [enrolled, setEnrolled] = useState(null);
+  const [camMode, setCamMode] = useState(null); // 'enroll' | ponto-type
   const load = () => api.get("/ponto/me").then((r) => setRecords(r.data.records));
-  useEffect(() => { load(); }, []);
+  const loadFace = () => api.get("/ponto/face-status").then((r) => setEnrolled(r.data.enrolled));
+  useEffect(() => { load(); loadFace(); }, []);
 
-  const register = (type) => {
+  const doEnroll = async (b64) => {
+    setCamMode(null);
     setLoading(true);
-    const send = (lat, lng, address) => {
-      api.post("/ponto", { type, lat, lng, address })
-        .then(() => { toast.success(`Ponto (${type}) registrado`); load(); })
-        .catch(() => toast.error("Erro ao registrar"))
+    try {
+      await api.post("/ponto/enroll-face", { image_base64: b64 });
+      toast.success("Rosto cadastrado! Agora seu ponto usa reconhecimento facial.");
+      loadFace();
+    } catch (e) {
+      toast.error(e.response?.data?.detail || "Falha ao cadastrar rosto");
+    } finally { setLoading(false); }
+  };
+
+  const sendPonto = (type, selfie) => {
+    const post = (lat, lng) => {
+      api.post("/ponto", { type, lat, lng, address: lat ? "GPS capturado" : "", selfie_base64: selfie || "" })
+        .then((r) => {
+          const fc = r.data.face_check;
+          toast.success(`Ponto (${type}) registrado${fc?.confidence ? ` · face ${fc.confidence}%` : ""}`);
+          load();
+        })
+        .catch((e) => toast.error(e.response?.data?.detail || "Erro ao registrar"))
         .finally(() => setLoading(false));
     };
     if (navigator.geolocation) {
       navigator.geolocation.getCurrentPosition(
-        (pos) => send(pos.coords.latitude, pos.coords.longitude, "Localização capturada"),
-        () => { toast.warning("Sem permissão de localização — registrando sem GPS"); send(null, null, ""); },
+        (pos) => post(pos.coords.latitude, pos.coords.longitude),
+        () => { toast.warning("Sem GPS — registrando sem localização"); post(null, null); },
         { timeout: 8000 }
       );
-    } else send(null, null, "");
+    } else post(null, null);
+  };
+
+  const onPontoClick = (type) => {
+    if (enrolled) { setCamMode(type); return; }  // capture selfie
+    setLoading(true);
+    sendPonto(type, "");
+  };
+
+  const onSelfieCaptured = (b64) => {
+    const type = camMode;
+    setCamMode(null);
+    setLoading(true);
+    sendPonto(type, b64);
   };
 
   const ACTIONS = [
@@ -43,18 +75,42 @@ function PontoTab() {
 
   return (
     <div className="max-w-2xl" data-testid="ponto-tab">
+      {camMode === "enroll" && (
+        <CameraCapture title="Cadastrar rosto" instruction="Centralize seu rosto, boa iluminação, sem óculos escuros."
+          onCapture={doEnroll} onClose={() => setCamMode(null)} />
+      )}
+      {camMode && camMode !== "enroll" && (
+        <CameraCapture title="Reconhecimento facial" instruction="Olhe para a câmera para validar sua identidade e prova de vida."
+          onCapture={onSelfieCaptured} onClose={() => setCamMode(null)} />
+      )}
+
       <Card className="mb-5">
-        <div className="flex items-center gap-2 mb-1 text-[#667085] text-sm">
-          <MapPin className="h-4 w-4" /> Reconhecimento facial chega no próximo módulo · GPS ativo
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <div className="flex items-center gap-2 text-sm text-[#667085]">
+              <MapPin className="h-4 w-4" /> GPS ativo
+              {enrolled ? (
+                <span className="inline-flex items-center gap-1 text-[#20B486] font-semibold"><ShieldCheck className="h-4 w-4" /> Facial ativo</span>
+              ) : (
+                <span className="text-[#E9826E]">Facial não cadastrado</span>
+              )}
+            </div>
+            <h3 className="font-display font-bold text-[#173B67] mt-1">Registrar ponto</h3>
+          </div>
+          {!enrolled && (
+            <Btn data-testid="enroll-face-btn" onClick={() => setCamMode("enroll")} variant="purple">
+              <ScanFace className="h-4 w-4" /> Cadastrar rosto
+            </Btn>
+          )}
         </div>
-        <h3 className="font-display font-bold text-[#173B67] mb-4">Registrar ponto</h3>
         <div className="grid grid-cols-3 gap-3">
           {ACTIONS.map((a) => (
-            <Btn key={a.type} data-testid={`ponto-${a.type}`} onClick={() => register(a.type)} disabled={loading} variant={a.variant}>
+            <Btn key={a.type} data-testid={`ponto-${a.type}`} onClick={() => onPontoClick(a.type)} disabled={loading} variant={a.variant}>
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <a.icon className="h-4 w-4" />} {a.label}
             </Btn>
           ))}
         </div>
+        {enrolled && <p className="mt-3 text-xs text-[#667085]">Ao registrar, a IA compara sua selfie com o rosto cadastrado e valida a prova de vida.</p>}
       </Card>
 
       <Card>
@@ -65,6 +121,7 @@ function PontoTab() {
             <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
               <span className="inline-flex items-center gap-2 font-semibold text-[#173B67] capitalize">
                 <Clock className="h-4 w-4 text-[#2C75B9]" /> {r.type}
+                {r.face_verified && <ShieldCheck className="h-4 w-4 text-[#20B486]" title={`Face ${r.face_confidence || ""}%`} />}
               </span>
               <span className="text-[#667085]">{new Date(r.timestamp).toLocaleString("pt-BR")}</span>
               <span className="text-xs text-[#667085]">{r.lat ? `${r.lat.toFixed(3)}, ${r.lng.toFixed(3)}` : "sem GPS"}</span>
@@ -101,33 +158,65 @@ function HoleriteTab() {
 
 function AtestadoTab() {
   const [ats, setAts] = useState([]);
-  const [f, setF] = useState({ start_date: "", end_date: "", reason: "", note: "", image_url: "" });
+  const [f, setF] = useState({ start_date: "", end_date: "", reason: "", note: "" });
+  const [image, setImage] = useState("");
+  const [submitting, setSubmitting] = useState(false);
+  const [lastAI, setLastAI] = useState(null);
   const load = () => api.get("/atestado/me").then((r) => setAts(r.data.atestados));
   useEffect(() => { load(); }, []);
+
+  const pickImage = async (e) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImage(await fileToBase64(file));
+  };
+
   const submit = async () => {
-    if (!f.start_date || !f.end_date) return toast.error("Informe as datas");
+    setSubmitting(true);
+    setLastAI(null);
     try {
-      await api.post("/atestado", f);
-      toast.success("Atestado enviado para o RH");
-      setF({ start_date: "", end_date: "", reason: "", note: "", image_url: "" });
+      const { data } = await api.post("/atestado", { ...f, image_base64: image });
+      toast.success("Atestado enviado ao RH");
+      setLastAI(data.atestado?.ai_analysis || null);
+      setF({ start_date: "", end_date: "", reason: "", note: "" });
+      setImage("");
       load();
     } catch (e) { toast.error("Erro ao enviar"); }
+    finally { setSubmitting(false); }
   };
+
   return (
     <div className="max-w-2xl grid gap-5" data-testid="atestado-tab">
       <Card>
         <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Stethoscope className="h-5 w-5" /> Enviar atestado</h3>
         <div className="grid gap-3">
+          <div>
+            <label className="text-sm font-semibold text-[#263238] block mb-1">Foto do atestado</label>
+            <input data-testid="atestado-image" type="file" accept="image/*" capture="environment" onChange={pickImage}
+              className="block w-full text-sm text-[#667085] file:mr-3 file:rounded-lg file:border-0 file:bg-[#173B67] file:px-3 file:py-2 file:text-white file:text-sm" />
+            {image && <img src={image} alt="atestado" className="mt-2 rounded-xl max-h-48 object-contain border border-slate-200" />}
+            <p className="mt-1 text-xs text-[#7257C7] inline-flex items-center gap-1"><Sparkles className="h-3.5 w-3.5" /> A IA lê a foto e sugere o abono das horas ao RH.</p>
+          </div>
           <div className="grid grid-cols-2 gap-3">
             <div><label className="text-sm text-[#667085]">Início</label><Input data-testid="atestado-start" type="date" value={f.start_date} onChange={(e) => setF({ ...f, start_date: e.target.value })} /></div>
             <div><label className="text-sm text-[#667085]">Fim</label><Input data-testid="atestado-end" type="date" value={f.end_date} onChange={(e) => setF({ ...f, end_date: e.target.value })} /></div>
           </div>
-          <Input placeholder="Motivo (ex: consulta médica)" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
+          <Input placeholder="Motivo (opcional)" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} />
           <Textarea rows={2} placeholder="Observações" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
-          <Input placeholder="URL da foto do atestado (opcional)" value={f.image_url} onChange={(e) => setF({ ...f, image_url: e.target.value })} />
-          <p className="text-xs text-[#667085]">A validação do atestado por IA para abono automático de horas chega em uma próxima etapa.</p>
-          <Btn data-testid="atestado-submit" onClick={submit} variant="accent">Enviar atestado</Btn>
+          <Btn data-testid="atestado-submit" onClick={submit} disabled={submitting} variant="accent">
+            {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <Stethoscope className="h-4 w-4" />} Enviar atestado
+          </Btn>
         </div>
+        {lastAI && !lastAI.error && (
+          <div className="mt-4 rounded-xl bg-[#7257C7]/5 border border-[#7257C7]/20 p-4" data-testid="atestado-ai-result">
+            <p className="text-sm font-semibold text-[#7257C7] flex items-center gap-1.5"><Sparkles className="h-4 w-4" /> Leitura da IA</p>
+            <p className="text-sm text-[#263238] mt-1">
+              {lastAI.days ? `${lastAI.days} dia(s)` : "—"} · abono sugerido: <b>{lastAI.suggested_abono_hours || 0}h</b>
+              {lastAI.confidence != null && <span className="text-[#667085]"> · confiança {lastAI.confidence}%</span>}
+            </p>
+            {lastAI.recommendation && <p className="text-sm text-[#263238] mt-1">{lastAI.recommendation}</p>}
+          </div>
+        )}
       </Card>
       <Card>
         <h3 className="font-display font-bold text-[#173B67] mb-3">Meus atestados</h3>
@@ -135,8 +224,12 @@ function AtestadoTab() {
         <div className="space-y-2">
           {ats.map((a, i) => (
             <div key={i} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
-              <span>{a.start_date} → {a.end_date} · {a.reason}</span>
-              <span className="text-xs rounded-full bg-[#7257C7]/10 text-[#7257C7] px-2 py-0.5 font-semibold">{a.status}</span>
+              <span>{a.start_date || "?"} → {a.end_date || "?"} · {a.reason || (a.ai_analysis?.days ? `${a.ai_analysis.days} dia(s)` : "")}</span>
+              <span className="text-xs rounded-full px-2 py-0.5 font-semibold"
+                style={{ backgroundColor: a.status === "abonado" ? "#20B48620" : a.status === "rejeitado" ? "#E9826E20" : "#7257C720",
+                         color: a.status === "abonado" ? "#20B486" : a.status === "rejeitado" ? "#E9826E" : "#7257C7" }}>
+                {a.status}{a.abono_hours ? ` · ${a.abono_hours}h` : ""}
+              </span>
             </div>
           ))}
         </div>
