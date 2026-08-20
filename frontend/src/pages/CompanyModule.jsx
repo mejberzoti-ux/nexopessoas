@@ -4,7 +4,7 @@ import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import { toast } from "sonner";
-import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus } from "lucide-react";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus, Cake, Plane } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 
 const TABS = [
@@ -249,6 +249,7 @@ function EmployeesTab() {
               {["CLT", "PJ", "Estagio", "Temporario"].map((c) => <option key={c} value={c}>{c}</option>)}
             </select>
             <div><label className="text-xs text-[#667085]">Fim da experiência</label><Input type="date" value={form.experience_end_date} onChange={(e) => setForm({ ...form, experience_end_date: e.target.value })} /></div>
+            <div><label className="text-xs text-[#667085]">Aniversário</label><Input data-testid="emp-birthday" type="date" value={form.birthday} onChange={(e) => setForm({ ...form, birthday: e.target.value })} /></div>
           </div>
           <Btn data-testid="emp-add" onClick={add} variant="accent">Adicionar</Btn>
         </div>
@@ -301,13 +302,27 @@ function ManagementTab() {
   const [depts, setDepts] = useState([]);
   const [analytics, setAnalytics] = useState(null);
   const [alerts, setAlerts] = useState([]);
+  const [birthdays, setBirthdays] = useState({ today: [], month: [] });
+  const [vacations, setVacations] = useState([]);
   const [form, setForm] = useState({ name: "", vacancy_budget: "" });
+  const [deptFilter, setDeptFilter] = useState("");
+  const [periodFilter, setPeriodFilter] = useState("0");
+
+  const loadAnalytics = () => {
+    const params = {};
+    if (deptFilter) params.department_id = deptFilter;
+    if (periodFilter !== "0") params.period_days = periodFilter;
+    api.get("/company/analytics", { params }).then((r) => setAnalytics(r.data));
+  };
   const load = () => {
     api.get("/departments").then((r) => setDepts(r.data.departments));
-    api.get("/company/analytics").then((r) => setAnalytics(r.data));
     api.get("/company/experience-alerts").then((r) => setAlerts(r.data.alerts));
+    api.get("/company/birthdays").then((r) => setBirthdays(r.data));
+    api.get("/company/vacation-alerts").then((r) => setVacations(r.data.alerts));
+    loadAnalytics();
   };
   useEffect(() => { load(); }, []);
+  useEffect(() => { loadAnalytics(); /* refetch on filter change */ }, [deptFilter, periodFilter]);
 
   const addDept = async () => {
     if (!form.name) return toast.error("Nome do setor obrigatório");
@@ -325,6 +340,21 @@ function ManagementTab() {
 
   return (
     <div className="grid gap-5" data-testid="management-tab">
+      <div className="flex flex-wrap gap-3 items-center">
+        <span className="text-sm font-semibold text-[#173B67]">Filtros:</span>
+        <select data-testid="filter-dept" className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
+          <option value="">Todos os setores</option>
+          {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        <select data-testid="filter-period" className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white" value={periodFilter} onChange={(e) => setPeriodFilter(e.target.value)}>
+          <option value="0">Todo o período</option>
+          <option value="30">Últimos 30 dias</option>
+          <option value="90">Últimos 90 dias</option>
+          <option value="180">Últimos 180 dias</option>
+          <option value="365">Últimos 12 meses</option>
+        </select>
+      </div>
+
       <div className="grid gap-4 md:grid-cols-4">
         <Card><p className="text-xs text-[#667085]">Colaboradores ativos</p><p className="font-display text-2xl font-extrabold text-[#173B67]">{analytics?.totals?.active_employees ?? "—"}</p></Card>
         <Card><p className="text-xs text-[#667085]">Vagas abertas</p><p className="font-display text-2xl font-extrabold text-[#2C75B9]">{analytics?.totals?.open_jobs ?? "—"}</p></Card>
@@ -383,6 +413,47 @@ function ManagementTab() {
                 <div key={i} className="text-sm flex justify-between">
                   <span className="text-[#263238]">{a.name}</span>
                   <span className={`font-semibold ${a.days_left < 0 ? "text-[#E9826E]" : "text-[#7257C7]"}`}>{a.days_left < 0 ? "vencido" : `${a.days_left}d`}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+      </div>
+
+      <div className="grid gap-5 lg:grid-cols-2">
+        <Card data-testid="birthdays-card">
+          <h3 className="font-display font-bold text-[#173B67] mb-2 flex items-center gap-2"><Cake className="h-5 w-5 text-[#7257C7]" /> Aniversariantes</h3>
+          {birthdays.today.length > 0 && (
+            <div className="mb-3 rounded-xl bg-[#7257C7]/5 border border-[#7257C7]/20 p-3">
+              <p className="text-xs font-semibold text-[#7257C7] mb-1">🎉 Hoje</p>
+              {birthdays.today.map((b, i) => (
+                <p key={i} className="text-sm text-[#263238]">{b.name} <span className="text-[#667085]">· {b.department_name || "sem setor"}</span></p>
+              ))}
+            </div>
+          )}
+          <p className="text-xs font-semibold text-[#667085] mb-1">Do mês</p>
+          {birthdays.month.length === 0 ? <p className="text-sm text-[#667085]">Nenhum aniversariante neste mês.</p> : (
+            <div className="space-y-1">
+              {birthdays.month.map((b, i) => (
+                <div key={i} className="text-sm flex justify-between">
+                  <span className="text-[#263238]">{b.name}</span>
+                  <span className="text-[#667085]">dia {String(b.day).padStart(2, "0")}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Card>
+
+        <Card data-testid="vacation-card">
+          <h3 className="font-display font-bold text-[#173B67] mb-2 flex items-center gap-2"><Plane className="h-5 w-5 text-[#2C75B9]" /> Férias próximas do vencimento</h3>
+          {vacations.length === 0 ? <p className="text-sm text-[#667085]">Nenhuma férias próxima do vencimento.</p> : (
+            <div className="space-y-1.5">
+              {vacations.map((v, i) => (
+                <div key={i} className="text-sm flex justify-between">
+                  <span className="text-[#263238]">{v.name} <span className="text-[#667085]">· {v.department_name || "sem setor"}</span></span>
+                  <span className={`font-semibold ${v.days_left < 0 ? "text-[#E9826E]" : v.days_left <= 30 ? "text-[#E9826E]" : "text-[#2C75B9]"}`}>
+                    {v.days_left < 0 ? "vencida" : `${v.days_left}d`}
+                  </span>
                 </div>
               ))}
             </div>

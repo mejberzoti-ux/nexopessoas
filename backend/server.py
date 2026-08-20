@@ -824,26 +824,97 @@ async def experience_alerts(user: dict = Depends(require_role("company"))):
     return {"alerts": alerts}
 
 
+@api_router.get("/company/birthdays")
+async def birthdays(user: dict = Depends(require_role("company"))):
+    now = datetime.now(timezone.utc)
+    month, day = now.month, now.day
+    today_list, month_list = [], []
+    async for e in db.users.find({"role": "employee", "company_id": user["id"], "status": "ativo",
+                                  "birthday": {"$nin": ["", None]}}):
+        b = str(e.get("birthday", ""))
+        bm = bd = None
+        try:
+            if "-" in b:  # YYYY-MM-DD
+                parts = b.split("-")
+                bm, bd = int(parts[1]), int(parts[2])
+            elif "/" in b:  # DD/MM
+                parts = b.split("/")
+                bd, bm = int(parts[0]), int(parts[1])
+        except Exception:
+            continue
+        if bm != month:
+            continue
+        item = {"name": e.get("name"), "department_name": e.get("department_name", ""), "day": bd}
+        month_list.append(item)
+        if bd == day:
+            today_list.append(item)
+    month_list.sort(key=lambda x: x["day"])
+    return {"today": today_list, "month": month_list}
+
+
+@api_router.get("/company/vacation-alerts")
+async def vacation_alerts(user: dict = Depends(require_role("company"))):
+    now = datetime.now(timezone.utc)
+    alerts = []
+    async for e in db.users.find({"role": "employee", "company_id": user["id"], "status": "ativo",
+                                  "hired_at": {"$nin": ["", None]}}):
+        try:
+            hired = datetime.fromisoformat(e["hired_at"])
+        except Exception:
+            continue
+        # Prazo legal para conceder férias: fim do período concessivo ~ admissão + 24 meses
+        deadline = hired + timedelta(days=730)
+        days_left = (deadline.date() - now.date()).days
+        if days_left <= 90:  # aproximando do vencimento (ou vencido)
+            alerts.append({"name": e.get("name"), "department_name": e.get("department_name", ""),
+                           "deadline": deadline.date().isoformat(), "days_left": days_left})
+    alerts.sort(key=lambda x: x["days_left"])
+    return {"alerts": alerts}
+
+
 @api_router.get("/company/analytics")
-async def company_analytics(user: dict = Depends(require_role("company", "admin"))):
+async def company_analytics(user: dict = Depends(require_role("company", "admin")),
+                            department_id: Optional[str] = None, period_days: Optional[int] = None):
     cid = user["id"]
-    deps = await db.departments.find({"company_id": cid}, {"_id": 0}).to_list(200)
+    cutoff = None
+    if period_days and period_days > 0:
+        cutoff = (datetime.now(timezone.utc) - timedelta(days=period_days)).isoformat()
+    dept_q = {"company_id": cid}
+    if department_id:
+        dept_q["id"] = department_id
+    deps = await db.departments.find(dept_q, {"_id": 0}).to_list(200)
     per = {}
     for d in deps:
         per[d["id"]] = {"department_id": d["id"], "name": d["name"], "budget": d.get("vacancy_budget", 0),
                         "open_jobs": 0, "active_employees": 0, "hires": 0, "terminations": 0}
-    per["_none"] = {"department_id": "", "name": "Sem setor", "budget": 0,
-                    "open_jobs": 0, "active_employees": 0, "hires": 0, "terminations": 0}
+    if not department_id:
+        per["_none"] = {"department_id": "", "name": "Sem setor", "budget": 0,
+                        "open_jobs": 0, "active_employees": 0, "hires": 0, "terminations": 0}
+
+    def bucket_for(dep_id):
+        key = dep_id or "_none"
+        if department_id:
+            return per.get(dep_id) if dep_id == department_id else None
+        return per.get(key, per.get("_none"))
 
     async for j in db.jobs.find({"company_id": cid, "status": "open"}):
-        per.get(j.get("department_id") or "_none", per["_none"])["open_jobs"] += 1
+        if cutoff and j.get("created_at", "") < cutoff:
+            continue
+        b = bucket_for(j.get("department_id") or "")
+        if b: b["open_jobs"] += 1
     async for e in db.users.find({"role": "employee", "company_id": cid}):
-        bucket = per.get(e.get("department_id") or "_none", per["_none"])
-        bucket["hires"] += 1
+        b = bucket_for(e.get("department_id") or "")
+        if not b:
+            continue
         if e.get("status", "ativo") == "ativo":
-            bucket["active_employees"] += 1
+            b["active_employees"] += 1
+        if not cutoff or e.get("hired_at", "") >= cutoff:
+            b["hires"] += 1
     async for t in db.terminations.find({"company_id": cid}):
-        per.get(t.get("department_id") or "_none", per["_none"])["terminations"] += 1
+        if cutoff and t.get("created_at", "") < cutoff:
+            continue
+        b = bucket_for(t.get("department_id") or "")
+        if b: b["terminations"] += 1
 
     rows = []
     for r in per.values():

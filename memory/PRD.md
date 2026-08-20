@@ -42,6 +42,11 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
 ## Backlog priorizado
+### 2026-06 — Filtros DP + Aniversariantes + Férias
+- Dashboard de Gestão RH/DP com filtros por setor e por período (30/90/180/365 dias); analytics reprocessa com os filtros.
+- Aniversariantes do mês e destaque dos do dia (GET /company/birthdays); campo aniversário no cadastro do funcionário.
+- Alertas de férias próximas do vencimento (GET /company/vacation-alerts; prazo ≈ admissão + 24 meses, avisa ≤90 dias).
+- Validado por API (aniversariante do dia, férias vencida -19d, filtro setor/período) e UI por screenshot.
 ### 2026-06 — DP: Folha, Setores, Budget de vagas, Turnover
 - Folha automática no holerite: INSS + IRRF (tabelas progressivas) + VT 6% (integrado ao benefício), com detalhamento de proventos/descontos. Validado (R$5000 → INSS 509,60 / IRRF 347,57 / VT 250 / líquido 3.892,83).
 - Setores/departamentos com budget de vagas; vagas e funcionários vinculados a setor.
