@@ -4,7 +4,7 @@ import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import { toast } from "sonner";
-import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus, Cake, Plane, ShieldCheck, Download, RefreshCw } from "lucide-react";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard, Building2, TrendingDown, AlertTriangle, Target, UserMinus, Cake, Plane, ShieldCheck, Download, RefreshCw, MailCheck, Upload, ClipboardCheck } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 
 const TABS = [
@@ -200,9 +200,14 @@ function EmployeesTab() {
   const [form, setForm] = useState({ name: "", email: "", position: "", birthday: "", department_id: "", contract_type: "CLT", experience_end_date: "" });
   const [holForm, setHolForm] = useState({ employee_id: "", reference: "", gross: "", other_deductions: "", tipo: "mensal", days: "30" });
   const [contracts, setContracts] = useState([]);
+  const [holerites, setHolerites] = useState([]);
+  const [recRef, setRecRef] = useState("");
+  const [recRows, setRecRows] = useState(null);
+  const [recLoading, setRecLoading] = useState(false);
   const load = () => api.get("/company/employees").then((r) => setEmps(r.data.employees));
   const loadContracts = () => api.get("/company/contracts").then((r) => setContracts(r.data.contracts));
-  useEffect(() => { load(); loadContracts(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, []);
+  const loadHolerites = () => api.get("/company/holerites").then((r) => setHolerites(r.data.holerites));
+  useEffect(() => { load(); loadContracts(); loadHolerites(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, []);
 
   const add = async () => {
     if (!form.name || !form.email) return toast.error("Nome e e-mail obrigatórios");
@@ -264,7 +269,36 @@ function EmployeesTab() {
       const h = data.holerite;
       toast.success(`${data.message}: líquido ${h.net.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}`, { duration: 7000 });
       setHolForm({ employee_id: "", reference: "", gross: "", other_deductions: "", tipo: "mensal", days: "30" });
+      loadHolerites();
     } catch (e) { toast.error("Erro ao gerar"); }
+  };
+
+  const validateHolerite = async (id) => {
+    try {
+      const { data } = await api.post(`/company/holerite/${id}/validate`);
+      if (data.holerite.email_status === "enviado") toast.success(data.message);
+      else if (data.holerite.email_status === "pendente") toast.warning(data.message, { duration: 8000 });
+      else toast.error(data.message);
+      loadHolerites();
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro ao validar"); }
+  };
+
+  const onCsvFile = (file) => {
+    const reader = new FileReader();
+    reader.onload = () => runReconcile(reader.result);
+    reader.readAsText(file);
+  };
+
+  const runReconcile = async (csv) => {
+    if (!recRef) return toast.error("Informe a competência (ex.: 06/2026)");
+    if (!csv || !csv.trim()) return toast.error("Selecione um CSV da contabilidade");
+    setRecLoading(true);
+    try {
+      const { data } = await api.post("/company/payroll/reconcile", { reference: recRef, csv });
+      setRecRows(data);
+      toast.success(`Conferência: ${data.divergences} divergência(s) em ${data.count} registro(s)`);
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro na conferência"); }
+    finally { setRecLoading(false); }
   };
 
   return (
@@ -367,6 +401,80 @@ function EmployeesTab() {
             </div>
           ))}
         </div>
+      </Card>
+
+      <Card data-testid="payroll-validation-card" className="lg:col-span-2">
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><MailCheck className="h-5 w-5 text-[#20B486]" /> Folha do mês — validação & envio do recibo</h3>
+        {holerites.length === 0 && <p className="text-sm text-[#667085]">Nenhuma folha gerada ainda. Gere um holerite acima.</p>}
+        <div className="space-y-2">
+          {holerites.map((h) => (
+            <div key={h.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 px-3 py-2">
+              <div>
+                <p className="font-semibold text-[#173B67] text-sm">{h.employee_name || "Funcionário"} · {h.type === "decimo" ? "13º" : h.type === "ferias" ? "Férias" : "Holerite"} {h.reference}</p>
+                <p className="text-xs text-[#667085]">Líquido {(h.net || 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" })}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: h.status === "validada" ? "#20B48620" : "#F59E0B20", color: h.status === "validada" ? "#20B486" : "#B45309" }}>
+                  {h.status === "validada" ? "validada" : "rascunho"}
+                </span>
+                {h.status === "validada" && (
+                  <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: h.email_status === "enviado" ? "#20B48620" : "#64748b20", color: h.email_status === "enviado" ? "#20B486" : "#64748b" }}>
+                    e-mail: {h.email_status || "—"}
+                  </span>
+                )}
+                {h.status !== "validada" ? (
+                  <button data-testid={`validate-holerite-${h.id}`} onClick={() => validateHolerite(h.id)} className="text-xs inline-flex items-center gap-1 text-[#20B486] hover:underline font-semibold">
+                    <MailCheck className="h-3.5 w-3.5" /> Validar e enviar
+                  </button>
+                ) : (
+                  <button data-testid={`revalidate-holerite-${h.id}`} onClick={() => validateHolerite(h.id)} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] hover:underline font-semibold">
+                    <RefreshCw className="h-3.5 w-3.5" /> Reenviar
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+
+      <Card data-testid="reconcile-card" className="lg:col-span-2">
+        <h3 className="font-display font-bold text-[#173B67] mb-1 flex items-center gap-2"><ClipboardCheck className="h-5 w-5 text-[#7257C7]" /> Conferência folha × contabilidade</h3>
+        <p className="text-xs text-[#667085] mb-3">Importe o CSV da contabilidade (colunas: <code>email, inss, irrf, fgts, liquido</code>) para conferir automaticamente contra o cálculo do sistema.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Input data-testid="reconcile-ref" placeholder="Competência (06/2026)" value={recRef} onChange={(e) => setRecRef(e.target.value)} className="max-w-[180px]" />
+          <label className="inline-flex items-center gap-2 cursor-pointer rounded-xl bg-[#7257C7] text-white px-4 py-2.5 text-sm font-semibold hover:opacity-90" data-testid="reconcile-upload">
+            <Upload className="h-4 w-4" /> {recLoading ? "Conferindo..." : "Importar CSV e conferir"}
+            <input type="file" accept=".csv,text/csv" className="hidden" onChange={(e) => e.target.files[0] && onCsvFile(e.target.files[0])} />
+          </label>
+        </div>
+        {recRows && (
+          <div className="mt-4 overflow-x-auto" data-testid="reconcile-results">
+            <p className="text-sm mb-2 font-semibold" style={{ color: recRows.divergences > 0 ? "#dc2626" : "#20B486" }}>
+              {recRows.divergences > 0 ? `${recRows.divergences} divergência(s) encontrada(s)` : "Tudo conferido: sem divergências"}
+            </p>
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="text-left text-[#667085] border-b border-slate-200">
+                  <th className="py-2 pr-3">Funcionário</th>
+                  {["INSS", "IRRF", "FGTS", "Líquido"].map((c) => <th key={c} className="py-2 px-2">{c} (sistema × contábil)</th>)}
+                </tr>
+              </thead>
+              <tbody>
+                {recRows.rows.map((r, i) => (
+                  <tr key={i} className="border-b border-slate-100">
+                    <td className="py-2 pr-3 font-medium text-[#173B67]">{r.employee}{!r.matched && <span className="ml-1 text-[#dc2626]">(sem holerite)</span>}</td>
+                    {r.matched ? ["inss", "irrf", "fgts", "net"].map((k) => (
+                      <td key={k} className="py-2 px-2" style={{ color: r.fields[k].ok ? "#334155" : "#dc2626", fontWeight: r.fields[k].ok ? 400 : 700 }}>
+                        {r.fields[k].system.toLocaleString("pt-BR", { minimumFractionDigits: 2 })} × {r.fields[k].accounting.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                        {!r.fields[k].ok && <span className="block text-[10px]">Δ {r.fields[k].diff > 0 ? "+" : ""}{r.fields[k].diff.toFixed(2)}</span>}
+                      </td>
+                    )) : <td colSpan={4} className="py-2 px-2 text-[#dc2626]">{r.message}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
     </div>
   );

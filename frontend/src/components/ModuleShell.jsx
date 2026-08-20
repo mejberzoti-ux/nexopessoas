@@ -58,8 +58,8 @@ export default function ModuleShell({ title, tabs, active, onTab, children, righ
   );
 }
 
-export const Card = ({ children, className = "" }) => (
-  <div className={`rounded-2xl bg-white border border-slate-200 p-5 ${className}`}>{children}</div>
+export const Card = ({ children, className = "", ...rest }) => (
+  <div className={`rounded-2xl bg-white border border-slate-200 p-5 ${className}`} {...rest}>{children}</div>
 );
 
 export const Input = (props) => (

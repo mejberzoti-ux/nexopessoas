@@ -23,6 +23,8 @@ import jwt
 import secrets
 import stripe
 import io
+import asyncio
+import resend
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
 from reportlab.lib import colors
@@ -40,6 +42,11 @@ EMERGENT_LLM_KEY = os.environ.get("EMERGENT_LLM_KEY", "")
 ZAPSIGN_API_BASE = os.environ.get("ZAPSIGN_API_BASE", "https://sandbox.api.zapsign.com.br/api/v1").rstrip("/")
 ZAPSIGN_API_TOKEN = os.environ.get("ZAPSIGN_API_TOKEN", "")
 ZAPSIGN_WEBHOOK_SECRET = os.environ.get("ZAPSIGN_WEBHOOK_SECRET", "")
+
+RESEND_API_KEY = os.environ.get("RESEND_API_KEY", "")
+SENDER_EMAIL = os.environ.get("SENDER_EMAIL", "onboarding@resend.dev")
+if RESEND_API_KEY:
+    resend.api_key = RESEND_API_KEY
 
 JWT_ALGORITHM = "HS256"
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
@@ -1237,6 +1244,7 @@ async def create_holerite(data: HoleriteInput, user: dict = Depends(require_role
            "net": payroll["net"], "inss": payroll["inss"], "irrf": payroll["irrf"],
            "vt_discount": payroll["vt_discount"], "coparticipation": copart_total,
            "absence_days": absence_days, "absence_value": absence_value, "items": payroll["items"],
+           "status": "rascunho", "email_status": "nao_enviado",
            "created_at": datetime.now(timezone.utc).isoformat()}
     await db.holerites.insert_one(dict(doc))
     doc.pop("_id", None)
@@ -1369,6 +1377,172 @@ async def holerite_pdf(holerite_id: str, user: dict = Depends(get_current_user))
     fname = f"recibo_{h.get('type', 'mensal')}_{holerite_id[:8]}.pdf"
     return Response(content=pdf, media_type="application/pdf",
                     headers={"Content-Disposition": f'attachment; filename="{fname}"'})
+
+
+def _holerite_label(h: dict) -> str:
+    return {"decimo": "13º Salário", "ferias": "Férias"}.get(h.get("type", "mensal"), "Holerite")
+
+
+async def send_holerite_email(company: dict, emp: dict, h: dict, pdf: bytes) -> dict:
+    """Envia o recibo em PDF por e-mail. Retorna status; faz fallback se Resend não configurado."""
+    if not RESEND_API_KEY:
+        return {"sent": False, "reason": "resend_nao_configurado"}
+    if not emp.get("email"):
+        return {"sent": False, "reason": "funcionario_sem_email"}
+    label = _holerite_label(h)
+    company_name = company.get("name") if company else "sua empresa"
+    html = f"""
+    <div style="font-family:Arial,sans-serif;max-width:560px;margin:auto">
+      <div style="background:#173B67;color:#fff;padding:20px 24px;border-radius:12px 12px 0 0">
+        <h2 style="margin:0">Nexo Pessoas</h2>
+        <p style="margin:4px 0 0">{label} — {h.get('reference','')}</p>
+      </div>
+      <div style="border:1px solid #e2e8f0;border-top:0;padding:24px;border-radius:0 0 12px 12px">
+        <p>Olá, <strong>{emp.get('name','')}</strong>.</p>
+        <p>Sua folha de <strong>{label} ({h.get('reference','')})</strong> foi validada por {company_name}.</p>
+        <p>Valor líquido: <strong style="color:#20B486">{_fmt_brl(h.get('net',0))}</strong></p>
+        <p>O recibo em PDF está anexado a este e-mail.</p>
+        <p style="color:#64748b;font-size:12px;margin-top:24px">Enviado automaticamente por Nexo Pessoas.</p>
+      </div>
+    </div>"""
+    params = {
+        "from": SENDER_EMAIL,
+        "to": [emp["email"]],
+        "subject": f"{label} {h.get('reference','')} — Nexo Pessoas",
+        "html": html,
+        "attachments": [{
+            "filename": f"recibo_{h.get('type','mensal')}_{h['id'][:8]}.pdf",
+            "content": base64.b64encode(pdf).decode("ascii"),
+        }],
+    }
+    try:
+        res = await asyncio.to_thread(resend.Emails.send, params)
+        return {"sent": True, "email_id": res.get("id") if isinstance(res, dict) else None}
+    except Exception as e:
+        logging.exception("resend send failed")
+        return {"sent": False, "reason": str(e)}
+
+
+@api_router.get("/company/holerites")
+async def company_holerites(user: dict = Depends(require_role("company"))):
+    recs = await db.holerites.find({"company_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(300)
+    emp_ids = list({r["employee_id"] for r in recs})
+    names = {}
+    for eid in emp_ids:
+        try:
+            u = await db.users.find_one({"_id": ObjectId(eid)}, {"name": 1})
+            if u:
+                names[eid] = u.get("name")
+        except Exception:
+            pass
+    for r in recs:
+        r["employee_name"] = names.get(r["employee_id"], "")
+    return {"holerites": recs}
+
+
+@api_router.post("/company/holerite/{holerite_id}/validate")
+async def validate_holerite(holerite_id: str, user: dict = Depends(require_role("company"))):
+    h = await db.holerites.find_one({"id": holerite_id, "company_id": user["id"]}, {"_id": 0})
+    if not h:
+        raise HTTPException(404, "Holerite não encontrado")
+    emp = await db.users.find_one({"_id": ObjectId(h["employee_id"])})
+    company = await db.users.find_one({"_id": ObjectId(h["company_id"])})
+    pdf = build_recibo_pdf(company.get("name") if company else "", emp or {}, h)
+    email_res = await send_holerite_email(company, emp or {}, h, pdf)
+    email_status = "enviado" if email_res.get("sent") else ("pendente" if email_res.get("reason") == "resend_nao_configurado" else "falhou")
+    await db.holerites.update_one({"id": holerite_id}, {"$set": {
+        "status": "validada", "email_status": email_status,
+        "validated_at": datetime.now(timezone.utc).isoformat(),
+        "email_detail": email_res.get("reason") or email_res.get("email_id") or "",
+    }})
+    doc = await db.holerites.find_one({"id": holerite_id}, {"_id": 0})
+    msg = "Folha validada e recibo enviado por e-mail" if email_status == "enviado" else (
+        "Folha validada. Envio de e-mail pendente: configure RESEND_API_KEY no .env do backend." if email_status == "pendente"
+        else "Folha validada, mas houve falha no envio do e-mail.")
+    return {"message": msg, "holerite": doc, "email": email_res}
+
+
+class ReconcileInput(BaseModel):
+    reference: str
+    csv: str  # conteúdo do CSV da contabilidade
+
+
+def _parse_num(v) -> float:
+    if v is None:
+        return 0.0
+    s = str(v).strip().replace("R$", "").replace(" ", "")
+    if not s:
+        return 0.0
+    if "," in s and "." in s:
+        s = s.replace(".", "").replace(",", ".")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        return round(float(s), 2)
+    except ValueError:
+        return 0.0
+
+
+@api_router.post("/company/payroll/reconcile")
+async def reconcile_payroll(data: ReconcileInput, user: dict = Depends(require_role("company"))):
+    import csv as csvmod
+    reader = csvmod.DictReader(io.StringIO(data.csv.strip()))
+    if not reader.fieldnames:
+        raise HTTPException(400, "CSV vazio ou inválido")
+    norm = {f: (f or "").strip().lower() for f in reader.fieldnames}
+
+    def col(row, *keys):
+        for k in keys:
+            for orig, low in norm.items():
+                if low == k:
+                    return row.get(orig)
+        return None
+
+    hols = await db.holerites.find({"company_id": user["id"], "reference": data.reference,
+                                    "type": "mensal"}, {"_id": 0}).to_list(1000)
+    by_email, by_name = {}, {}
+    for h in hols:
+        emp = await db.users.find_one({"_id": ObjectId(h["employee_id"])}, {"name": 1, "email": 1})
+        if emp:
+            h["_emp_name"] = emp.get("name", "")
+            h["_emp_email"] = (emp.get("email") or "").lower()
+            by_email[h["_emp_email"]] = h
+            by_name[(emp.get("name") or "").strip().lower()] = h
+
+    TOL = 0.5
+    rows_out, total_div = [], 0
+    for row in reader:
+        email = (col(row, "email", "e-mail") or "").strip().lower()
+        name = (col(row, "funcionario", "funcionário", "nome", "name") or "").strip().lower()
+        h = by_email.get(email) or by_name.get(name)
+        acc = {
+            "inss": _parse_num(col(row, "inss")),
+            "irrf": _parse_num(col(row, "irrf", "ir")),
+            "fgts": _parse_num(col(row, "fgts")),
+            "net": _parse_num(col(row, "liquido", "líquido", "net", "salario_liquido")),
+        }
+        if not h:
+            rows_out.append({"employee": name or email, "matched": False,
+                             "message": "Sem holerite correspondente no sistema", "accounting": acc})
+            total_div += 1
+            continue
+        sys_vals = {"inss": h.get("inss", 0), "irrf": h.get("irrf", 0),
+                    "fgts": round(h.get("gross", 0) * 0.08, 2), "net": h.get("net", 0)}
+        diffs = {}
+        has_div = False
+        for k in ("inss", "irrf", "fgts", "net"):
+            d = round(acc[k] - sys_vals[k], 2)
+            ok = abs(d) <= TOL
+            if not ok:
+                has_div = True
+            diffs[k] = {"system": sys_vals[k], "accounting": acc[k], "diff": d, "ok": ok}
+        if has_div:
+            total_div += 1
+        rows_out.append({"employee": h.get("_emp_name") or email, "matched": True,
+                         "has_divergence": has_div, "fields": diffs})
+    return {"reference": data.reference, "count": len(rows_out),
+            "divergences": total_div, "rows": rows_out}
+
 
 
 
@@ -1688,6 +1862,7 @@ async def _save_holerite(user, employee_id, reference, htype, gross, inss, irrf,
            "reference": reference, "type": htype, "gross": round(gross, 2),
            "deductions": round(inss + irrf, 2), "net": round(net, 2),
            "inss": inss, "irrf": irrf, "items": items,
+           "status": "rascunho", "email_status": "nao_enviado",
            "created_at": datetime.now(timezone.utc).isoformat()}
     await db.holerites.insert_one(dict(doc))
     doc.pop("_id", None)
