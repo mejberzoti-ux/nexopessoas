@@ -37,23 +37,25 @@ function JobsTab() {
   const [loadingAI, setLoadingAI] = useState(false);
   const [creating, setCreating] = useState(false);
   const [depts, setDepts] = useState([]);
-  const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "", department_id: "" });
+  const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" });
 
   const load = () => api.get("/jobs").then((r) => setJobs(r.data.jobs));
   useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)).catch(() => {}); }, []);
 
   const createJob = async () => {
     if (!form.title.trim()) return toast.error("Informe o título da vaga");
+    if (!form.salary_min || Number(form.salary_min) <= 0) return toast.error("Informe o salário (não é permitido 'a combinar')");
     try {
       await api.post("/jobs", {
         ...form, requirements: listFromCsv(form.requirements), desirables: listFromCsv(form.desirables),
+        salary_min: Number(form.salary_min), salary_max: form.salary_type === "faixa" ? Number(form.salary_max) : null,
       });
       toast.success("Vaga publicada!");
       setCreating(false);
-      setForm({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_range: "", department_id: "" });
+      setForm({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" });
       load();
     } catch (e) {
-      toast.error("Erro ao criar vaga");
+      toast.error(e.response?.data?.detail || "Erro ao criar vaga");
     }
   };
 
@@ -90,7 +92,22 @@ function JobsTab() {
               <Input placeholder="Local" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
               <Input placeholder="Modelo (remoto/híbrido)" value={form.work_mode} onChange={(e) => setForm({ ...form, work_mode: e.target.value })} />
               <Input placeholder="Senioridade" value={form.seniority} onChange={(e) => setForm({ ...form, seniority: e.target.value })} />
-              <Input placeholder="Faixa salarial" value={form.salary_range} onChange={(e) => setForm({ ...form, salary_range: e.target.value })} />
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+              <div className="flex items-center gap-4 text-sm">
+                <span className="font-semibold text-[#173B67]">Salário</span>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer"><input data-testid="salary-type-fixo" type="radio" name="stype" checked={form.salary_type === "fixo"} onChange={() => setForm({ ...form, salary_type: "fixo" })} /> Valor fixo</label>
+                <label className="inline-flex items-center gap-1.5 cursor-pointer"><input data-testid="salary-type-faixa" type="radio" name="stype" checked={form.salary_type === "faixa"} onChange={() => setForm({ ...form, salary_type: "faixa" })} /> Faixa salarial</label>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <Input data-testid="salary-min" type="number" placeholder="Salário (R$) *" value={form.salary_min} onChange={(e) => setForm({ ...form, salary_min: e.target.value })} />
+                {form.salary_type === "faixa" && <Input data-testid="salary-max" type="number" placeholder="Até (R$) *" value={form.salary_max} onChange={(e) => setForm({ ...form, salary_max: e.target.value })} />}
+              </div>
+              <label className="flex items-center gap-2 text-xs text-[#667085] cursor-pointer">
+                <input data-testid="show-salary" type="checkbox" checked={form.show_salary_publicly} onChange={(e) => setForm({ ...form, show_salary_publicly: e.target.checked })} />
+                Exibir o salário publicamente (o valor é sempre obrigatório internamente)
+              </label>
+              <p className="text-[11px] text-[#E9826E]">Não é permitido "salário a combinar". Informe um valor ou faixa.</p>
             </div>
             <select data-testid="job-dept" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}>
               <option value="">Setor (para budget de vagas)</option>

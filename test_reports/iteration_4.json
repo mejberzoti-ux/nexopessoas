@@ -1,0 +1,31 @@
+{
+  "summary": "PDF resume import + LinkedIn OAuth (pending) + job salary rule fully validated end-to-end. Backend pytest 13/13 passed, UI Playwright flow (company job form + candidate resume import + save + reload persistence) all passed. Primary AI feature (resume PDF extraction via Emergent LLM claude-sonnet-4-6): PASS — real JSON output with full_name='Ana Ferreira Silva', skills=['Python','FastAPI','MongoDB','AWS','Docker'], experiences and education correctly parsed. Skills loaded: ai-testing-core, ai-testing-llm.",
+  "ai_feature_verdicts": [
+    "resume-pdf-extract - pass - evidence: POST /api/resume/import-pdf returned 200 with extractedData full_name='Ana Ferreira Silva', headline='Desenvolvedora Python Senior', skills=5 items, experiences+education arrays populated (via python probe run 2026-01 with reportlab-generated PDF). UI probe: pre-fill of resume-headline, resume-location, resume-skills, resume-experiences inputs observed after import via [data-testid='import-pdf-input']. skill: ai-testing-llm",
+    "linkedin-oauth - blocked (by design: pending credentials) - evidence: GET /api/auth/linkedin/config returned {enabled:false}; GET /api/auth/linkedin/url returned 400 with detail mentioning LinkedIn config; UI click on [data-testid='linkedin-oauth-btn'] stays on /app and shows indisponível toast. skill: ai-testing-core"
+  ],
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_resume_import_and_jobs.py",
+    "/app/test_reports/pytest/test_resume_import_and_jobs.xml"
+  ],
+  "action_items": [],
+  "critical_code_review_comments": [
+    "backend server.py is 2618 lines — well over the 700-line threshold. Consider splitting into modules (auth, jobs, resume, payroll, ponto, ai) for maintainability. Not blocking.",
+    "CompanyModule.jsx is 1036 lines. Consider extracting JobsTab into its own file.",
+    "FORBIDDEN_SALARY_TERMS list in server.py:670 contains standalone token 'combinar' which will also match legitimate phrases like 'a combinar com o gestor a chegada'. Consider replacing bare 'combinar' with phrase-level checks (e.g. r'\\ba combinar\\b') to reduce false-positives. Current behavior nevertheless matches the requirement ('a combinar' must be blocked)."
+  ],
+  "updated_files": ["/app/backend/tests/test_resume_import_and_jobs.py", "/app/test_reports/iteration_4.json"],
+  "success_rate": {"backend": "100% (13/13 pytest passed)", "frontend": "100% of requested flows (job form salary rule + resume import + save + persistence + linkedin oauth pending)"},
+  "test_credentials": "Company: demo_empresa@nexo.com / Demo@123 (working). Candidate: registered fresh via /register (e.g. ui_cand_9ebce2@nexo-example.com / Teste@123, cand_ui2_7f0948@nexo-example.com / Teste@123).",
+  "seed_data_creation": "Created ~2 QA candidate accounts and ~2 fixed-salary + 1 range-salary jobs under demo_empresa via pytest (title prefix 'QA'). No production data touched.",
+  "retest_needed": false,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "Backend salary rule endpoint is POST /api/jobs; FORBIDDEN_SALARY_TERMS matches accent-insensitive against the description; salary_type='fixo' forces salary_max=None; on 'faixa' salary_max>=salary_min required. Resume import: POST /api/resume/import-pdf takes base64 JSON with keys file_base64/filename/source, validates %PDF- header + <=5MB + text len>=40, then calls ai_json (claude-sonnet-4-6) which returns real JSON. Confirm via POST /api/resume/import/{id}/confirm OR simpler PUT /api/resume/me — both persist to db.resumes. LinkedIn: /auth/linkedin/config exposes enabled=false with empty env, /auth/linkedin/url returns 400 with message. UI: form 'Nova vaga' has data-testids salary-type-fixo/faixa/salary-min/salary-max/show-salary and a red hint 'Não é permitido salário a combinar'. Candidate ResumeTab has data-testids resume-import-card/import-pdf-input/import-linkedin-pdf-input/linkedin-oauth-btn/resume-save. To generate a test PDF use reportlab canvas.Canvas (already installed, v5.0.0). For UI verify-persist-after-reload use page.expect_response for GET /resume/me — checking input_value immediately after page.reload() will race with the useEffect and appear empty.",
+  "rca_of_the_issue": "No functional defects found. During the first UI pass a reload appeared to lose the resume headline value, but investigation confirmed it was a Playwright race with the useEffect fetch — the second UI pass with expect_response synchronization proved GET /resume/me returned the saved data and the input eventually populated to 'Product Manager Senior' with skills 'Product Discovery, SQL, Agile, Roadmap'."
+}

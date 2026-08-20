@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, useCallback } from "react";
 import { api } from "@/lib/api";
-import { Bell, BellRing, Check, CheckCheck, X, Loader2 } from "lucide-react";
+import { Bell, BellRing, Check, CheckCheck, X, Loader2, Settings } from "lucide-react";
 import { toast } from "sonner";
 
 function urlBase64ToUint8Array(value) {
@@ -25,6 +25,8 @@ export default function NotificationBell() {
   const [items, setItems] = useState([]);
   const [unread, setUnread] = useState(0);
   const [pushState, setPushState] = useState("idle"); // idle | subscribing | on | unavailable
+  const [showPrefs, setShowPrefs] = useState(false);
+  const [prefs, setPrefs] = useState(null);
   const ref = useRef(null);
 
   const load = useCallback(() => {
@@ -69,6 +71,16 @@ export default function NotificationBell() {
     setItems((prev) => prev.map((n) => ({ ...n, read: true })));
     setUnread(0);
     api.post("/notifications/read-all").catch(() => {});
+  };
+
+  const openPrefs = () => {
+    setShowPrefs((s) => !s);
+    if (!prefs) api.get("/notifications/preferences").then((r) => setPrefs(r.data.preferences)).catch(() => {});
+  };
+  const togglePref = (key) => {
+    const next = { ...prefs, [key]: !prefs[key] };
+    setPrefs(next);
+    api.put("/notifications/preferences", next).catch(() => toast.error("Erro ao salvar preferência"));
   };
 
   const enablePush = async () => {
@@ -129,9 +141,35 @@ export default function NotificationBell() {
                   <CheckCheck className="h-3.5 w-3.5" /> Marcar todas
                 </button>
               )}
+              <button data-testid="notif-prefs-toggle" onClick={openPrefs} className={`p-1 rounded-md ${showPrefs ? "text-[#173B67] bg-slate-100" : "text-[#667085] hover:text-[#173B67]"}`} aria-label="Preferências">
+                <Settings className="h-4 w-4" />
+              </button>
               <button onClick={() => setOpen(false)} className="text-[#667085] hover:text-[#173B67]"><X className="h-4 w-4" /></button>
             </div>
           </div>
+
+          {showPrefs && (
+            <div data-testid="notif-prefs" className="px-4 py-3 border-b border-slate-100 bg-slate-50/60">
+              <p className="text-xs font-semibold text-[#667085] mb-2">Quais avisos você quer receber</p>
+              {prefs ? (
+                [["holerite", "Holerite / folha"], ["contrato", "Contratos"], ["ponto", "Ponto"]].map(([k, label]) => (
+                  <label key={k} data-testid={`pref-${k}`} className="flex items-center justify-between py-1.5 cursor-pointer">
+                    <span className="text-sm text-[#263238]">{label}</span>
+                    <button
+                      type="button"
+                      data-testid={`pref-toggle-${k}`}
+                      onClick={() => togglePref(k)}
+                      className={`relative h-5 w-9 rounded-full transition-colors ${prefs[k] ? "bg-[#20B486]" : "bg-slate-300"}`}
+                    >
+                      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${prefs[k] ? "left-[18px]" : "left-0.5"}`} />
+                    </button>
+                  </label>
+                ))
+              ) : (
+                <Loader2 className="h-4 w-4 animate-spin text-[#667085]" />
+              )}
+            </div>
+          )}
 
           {pushState !== "on" && pushState !== "unavailable" && (
             <button data-testid="notif-enable-push" onClick={enablePush} disabled={pushState === "subscribing"} className="w-full flex items-center gap-2 px-4 py-2.5 bg-[#173B67]/5 text-[#173B67] text-xs font-semibold hover:bg-[#173B67]/10 disabled:opacity-60">

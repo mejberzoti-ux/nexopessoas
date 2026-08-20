@@ -5,6 +5,7 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 from fastapi import FastAPI, APIRouter, Request, Response, HTTPException, Depends, Header, Query
+from fastapi.responses import RedirectResponse
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 from bson import ObjectId
@@ -25,6 +26,8 @@ import stripe
 import io
 import asyncio
 import resend
+import pypdf
+from zoneinfo import ZoneInfo
 from pywebpush import webpush, WebPushException
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -53,6 +56,10 @@ VAPID_PUBLIC_KEY = os.environ.get("VAPID_PUBLIC_KEY", "")
 VAPID_SUBJECT = os.environ.get("VAPID_SUBJECT", "mailto:contato@nexopessoas.com")
 _vapid_b64 = os.environ.get("VAPID_PRIVATE_KEY_B64", "")
 VAPID_PRIVATE_PEM = base64.b64decode(_vapid_b64).decode() if _vapid_b64 else ""
+
+LINKEDIN_CLIENT_ID = os.environ.get("LINKEDIN_CLIENT_ID", "")
+LINKEDIN_CLIENT_SECRET = os.environ.get("LINKEDIN_CLIENT_SECRET", "")
+LINKEDIN_REDIRECT_URI = os.environ.get("LINKEDIN_REDIRECT_URI", "")
 
 JWT_ALGORITHM = "HS256"
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:3000")
@@ -446,6 +453,111 @@ async def upsert_my_resume(data: ResumeInput, user: dict = Depends(require_role(
     return {"message": "Currículo salvo", "resume": doc}
 
 
+# ===== Importação de currículo (PDF) + LinkedIn =====
+def _extract_pdf_text(raw: bytes) -> str:
+    import io as _io
+    reader = pypdf.PdfReader(_io.BytesIO(raw))
+    return "\n".join((p.extract_text() or "") for p in reader.pages).strip()
+
+
+class ResumeImportIn(BaseModel):
+    file_base64: str
+    filename: str = "curriculo.pdf"
+    source: str = "pdf"  # pdf | linkedin_pdf
+
+
+@api_router.post("/resume/import-pdf")
+async def import_resume_pdf(data: ResumeImportIn, user: dict = Depends(require_role("candidate"))):
+    # rate limit: máx 10 importações/hora
+    since = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    recent = await db.resume_imports.count_documents({"candidate_id": user["id"], "created_at": {"$gte": since}})
+    if recent >= 10:
+        raise HTTPException(429, "Muitas importações recentes. Tente novamente mais tarde.")
+    b64 = data.file_base64.split(",")[-1]
+    try:
+        raw = base64.b64decode(b64)
+    except Exception:
+        raise HTTPException(400, "Arquivo inválido.")
+    if len(raw) > 5 * 1024 * 1024:
+        raise HTTPException(400, "Arquivo muito grande (máx 5MB).")
+    if len(raw) < 500 or raw[:5] != b"%PDF-":
+        raise HTTPException(400, "Arquivo não é um PDF válido.")
+    text = _extract_pdf_text(raw)
+    if len(text) < 40:
+        raise HTTPException(422, "Não foi possível ler o texto do PDF (pode ser uma imagem escaneada). Preencha manualmente.")
+    ai = await ai_json(
+        "Você extrai dados de currículos. Responda SOMENTE JSON válido, em português.",
+        "Extraia do currículo abaixo um JSON com as chaves: full_name (str), email (str), phone (str), "
+        "headline (str, cargo/título profissional), summary (str), location (str, cidade/estado), "
+        "work_mode (str: presencial|hibrido|remoto ou vazio), skills (array de strings), "
+        "languages (array), experiences (array de strings no formato 'Cargo — Empresa (período)'), "
+        "education (array de strings 'Curso — Instituição (período)'). Use vazio quando não encontrar.\n\n"
+        f"CURRÍCULO:\n{text[:8000]}")
+    import_id = str(uuid.uuid4())
+    await db.resume_imports.insert_one({
+        "id": import_id, "candidate_id": user["id"], "file_name": data.filename,
+        "import_type": "linkedin_pdf_export" if data.source == "linkedin_pdf" else "pdf_upload",
+        "status": "extraido", "raw_extracted_json": ai,
+        "created_at": datetime.now(timezone.utc).isoformat()})
+    return {"message": "Currículo processado. Revise os dados antes de confirmar.",
+            "importId": import_id, "extractedData": ai, "needsReview": True}
+
+
+@api_router.post("/resume/import/{import_id}/confirm")
+async def confirm_resume_import(import_id: str, data: ResumeInput, user: dict = Depends(require_role("candidate"))):
+    imp = await db.resume_imports.find_one({"id": import_id, "candidate_id": user["id"]})
+    if not imp:
+        raise HTTPException(404, "Importação não encontrada")
+    doc = data.model_dump()
+    doc["user_id"] = user["id"]
+    doc["candidate_name"] = user["name"]
+    doc["updated_at"] = datetime.now(timezone.utc).isoformat()
+    await db.resumes.update_one({"user_id": user["id"]}, {"$set": doc}, upsert=True)
+    await db.resume_imports.update_one({"id": import_id}, {"$set": {"status": "revisado"}})
+    return {"message": "Perfil atualizado com sucesso.", "resume": doc}
+
+
+@api_router.delete("/resume/import/{import_id}")
+async def delete_resume_import(import_id: str, user: dict = Depends(require_role("candidate"))):
+    await db.resume_imports.delete_one({"id": import_id, "candidate_id": user["id"]})
+    return {"ok": True}
+
+
+@api_router.get("/auth/linkedin/config")
+async def linkedin_config():
+    enabled = bool(LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET and LINKEDIN_REDIRECT_URI)
+    return {"enabled": enabled}
+
+
+@api_router.get("/auth/linkedin/url")
+async def linkedin_url(user: dict = Depends(require_role("candidate"))):
+    if not (LINKEDIN_CLIENT_ID and LINKEDIN_CLIENT_SECRET and LINKEDIN_REDIRECT_URI):
+        raise HTTPException(400, "Login com LinkedIn indisponível: configure LINKEDIN_CLIENT_ID/SECRET/REDIRECT_URI no backend.")
+    from urllib.parse import urlencode
+    params = {"response_type": "code", "client_id": LINKEDIN_CLIENT_ID,
+              "redirect_uri": LINKEDIN_REDIRECT_URI, "scope": "openid profile email", "state": user["id"]}
+    return {"url": "https://www.linkedin.com/oauth/v2/authorization?" + urlencode(params)}
+
+
+@api_router.get("/auth/linkedin/callback")
+async def linkedin_callback(code: str = "", state: str = ""):
+    if not (LINKEDIN_CLIENT_ID and code and state):
+        raise HTTPException(400, "Parâmetros inválidos ou LinkedIn não configurado.")
+    try:
+        tok = requests.post("https://www.linkedin.com/oauth/v2/accessToken", data={
+            "grant_type": "authorization_code", "code": code, "redirect_uri": LINKEDIN_REDIRECT_URI,
+            "client_id": LINKEDIN_CLIENT_ID, "client_secret": LINKEDIN_CLIENT_SECRET}, timeout=20).json()
+        at = tok.get("access_token")
+        info = requests.get("https://api.linkedin.com/v2/userinfo",
+                            headers={"Authorization": f"Bearer {at}"}, timeout=20).json()
+        await db.users.update_one({"_id": ObjectId(state)}, {"$set": {
+            "linkedin_verified": True, "linkedin_id": info.get("sub")}})
+    except Exception:
+        logging.exception("linkedin oauth failed")
+    front = FRONTEND_URL.rstrip("/")
+    return RedirectResponse(f"{front}/app")
+
+
 @api_router.get("/talent-pool")
 async def talent_pool(user: dict = Depends(require_role("company", "admin"))):
     pool = await db.resumes.find({}, {"_id": 0}).to_list(200)
@@ -547,11 +659,42 @@ class JobInput(BaseModel):
     location: str = ""
     work_mode: str = ""
     seniority: str = ""
-    salary_range: str = ""
+    salary_type: str = "fixo"  # fixo | faixa
+    salary_min: float = 0
+    salary_max: Optional[float] = None
+    show_salary_publicly: bool = True
     department_id: str = ""
 
 
 JOB_LIMITS = {0: 1, 1: 3, 2: 15, 3: 100000}
+FORBIDDEN_SALARY_TERMS = ["a combinar", "à combinar", "a negociar", "à negociar", "salario a combinar",
+                          "salário a combinar", "combinar", "negociavel", "negociável"]
+
+
+def _norm(s: str) -> str:
+    import unicodedata
+    return "".join(c for c in unicodedata.normalize("NFD", (s or "").lower()) if unicodedata.category(c) != "Mn")
+
+
+def validate_job_salary(data: JobInput):
+    if _norm(data.title + " " + data.description) and any(t in _norm(data.description) for t in FORBIDDEN_SALARY_TERMS):
+        raise HTTPException(400, "A descrição não pode conter 'salário a combinar/negociar'. Informe um valor ou faixa.")
+    if not data.salary_min or data.salary_min <= 0:
+        raise HTTPException(400, "Informe um salário válido (maior que zero). 'A combinar' não é permitido.")
+    if data.salary_type == "faixa":
+        if not data.salary_max or data.salary_max < data.salary_min:
+            raise HTTPException(400, "Na faixa salarial, o máximo deve ser maior ou igual ao mínimo.")
+    else:
+        data.salary_max = None
+
+
+def salary_display(job: dict) -> str:
+    if not job.get("show_salary_publicly", True):
+        return "Salário não divulgado"
+    mn, mx = job.get("salary_min"), job.get("salary_max")
+    if job.get("salary_type") == "faixa" and mx:
+        return f"R$ {mn:,.0f} a R$ {mx:,.0f}".replace(",", ".")
+    return f"R$ {mn:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".") if mn else ""
 
 
 @api_router.post("/jobs")
@@ -561,7 +704,9 @@ async def create_job(data: JobInput, user: dict = Depends(require_role("company"
     if count >= JOB_LIMITS.get(level, 1):
         raise HTTPException(402, f"Limite de vagas do seu plano atingido ({JOB_LIMITS.get(level,1)}). "
                                  f"Faça upgrade para publicar mais vagas.")
+    validate_job_salary(data)
     doc = data.model_dump()
+    doc["salary_range"] = salary_display(doc)
     doc.update({"id": str(uuid.uuid4()), "company_id": user["id"], "company_name": user["name"],
                 "status": "open", "created_at": datetime.now(timezone.utc).isoformat()})
     await db.jobs.insert_one(dict(doc))
@@ -780,6 +925,11 @@ async def register_ponto(data: PontoInput, user: dict = Depends(require_role("em
            "timestamp": datetime.now(timezone.utc).isoformat()}
     await db.ponto_records.insert_one(dict(doc))
     doc.pop("_id", None)
+    _labels = {"entrada": "Entrada", "intervalo": "Intervalo", "saida": "Saída"}
+    _hora = datetime.now(ZoneInfo("America/Sao_Paulo")).strftime("%H:%M")
+    await notify_user(user["id"], "ponto", "Ponto registrado",
+                      f"{_labels.get(data.type, 'Ponto')} registrada às {_hora}.", "/app",
+                      category="ponto")
     return {"message": "Ponto registrado", "record": doc, "face_check": face_check}
 
 
@@ -1411,8 +1561,17 @@ def _send_web_push_sync(sub: dict, payload: dict) -> bool:
         return True
 
 
-async def notify_user(user_id: str, ntype: str, title: str, body: str, url: str = "/app", data: dict = None):
-    """Cria a notificação in-app e dispara Web Push para as inscrições do usuário."""
+async def notify_user(user_id: str, ntype: str, title: str, body: str, url: str = "/app", data: dict = None, category: str = None):
+    """Cria a notificação in-app e dispara Web Push (respeitando as preferências do usuário)."""
+    cat = category or ntype
+    if cat in ("holerite", "contrato", "ponto"):
+        try:
+            u = await db.users.find_one({"_id": ObjectId(user_id)}, {"notif_prefs": 1})
+            prefs = (u or {}).get("notif_prefs") or {}
+            if prefs.get(cat) is False:
+                return
+        except Exception:
+            pass
     doc = {"id": str(uuid.uuid4()), "user_id": user_id, "type": ntype, "title": title,
            "body": body, "url": url, "data": data or {}, "read": False,
            "created_at": datetime.now(timezone.utc).isoformat()}
@@ -1490,6 +1649,29 @@ async def test_notification(user: dict = Depends(get_current_user)):
     await notify_user(user["id"], "teste", "Notificação de teste",
                       "As notificações estão funcionando! 🎉", "/app")
     return {"ok": True}
+
+
+DEFAULT_NOTIF_PREFS = {"holerite": True, "contrato": True, "ponto": True}
+
+
+class NotifPrefsIn(BaseModel):
+    holerite: bool = True
+    contrato: bool = True
+    ponto: bool = True
+
+
+@api_router.get("/notifications/preferences")
+async def get_notif_prefs(user: dict = Depends(get_current_user)):
+    u = await db.users.find_one({"_id": ObjectId(user["id"])}, {"notif_prefs": 1})
+    prefs = {**DEFAULT_NOTIF_PREFS, **((u or {}).get("notif_prefs") or {})}
+    return {"preferences": prefs}
+
+
+@api_router.put("/notifications/preferences")
+async def set_notif_prefs(data: NotifPrefsIn, user: dict = Depends(get_current_user)):
+    prefs = data.model_dump()
+    await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"notif_prefs": prefs}})
+    return {"preferences": prefs}
 
 
 
@@ -2364,6 +2546,44 @@ async def startup():
     except Exception as e:
         logging.error(f"Storage init failed: {e}")
     await seed_admin()
+    asyncio.create_task(_ponto_reminder_loop())
+
+
+PONTO_REMINDER_HOUR = int(os.environ.get("PONTO_REMINDER_HOUR", "19"))  # hora local a partir da qual lembrar
+
+
+async def check_forgot_clockout():
+    """Lembra funcionários que registraram entrada hoje mas não bateram a saída (após a hora limite)."""
+    tz = ZoneInfo("America/Sao_Paulo")
+    now_local = datetime.now(tz)
+    if now_local.hour < PONTO_REMINDER_HOUR:
+        return
+    today = now_local.date().isoformat()
+    start_utc = now_local.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc).isoformat()
+    recs = await db.ponto_records.find({"timestamp": {"$gte": start_utc}}).sort("timestamp", 1).to_list(5000)
+    last_by_emp = {}
+    for r in recs:
+        last_by_emp[r["employee_id"]] = r  # sorted asc -> last wins
+    for emp_id, r in last_by_emp.items():
+        if r.get("type") == "saida":
+            continue  # já bateu saída
+        already = await db.ponto_reminders.find_one({"employee_id": emp_id, "date": today})
+        if already:
+            continue
+        await db.ponto_reminders.insert_one({"employee_id": emp_id, "date": today,
+                                             "created_at": datetime.now(timezone.utc).isoformat()})
+        await notify_user(emp_id, "ponto", "Não esqueça de bater a saída",
+                          "Você registrou entrada hoje e ainda não bateu a saída. Registre seu ponto de saída.",
+                          "/app", category="ponto")
+
+
+async def _ponto_reminder_loop():
+    while True:
+        try:
+            await check_forgot_clockout()
+        except Exception:
+            logging.exception("ponto reminder loop error")
+        await asyncio.sleep(900)  # a cada 15 min
 
 
 app.include_router(auth_router)
