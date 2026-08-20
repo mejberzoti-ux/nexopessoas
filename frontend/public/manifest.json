@@ -1,0 +1,19 @@
+{
+  "short_name": "Nexo Pessoas",
+  "name": "Nexo Pessoas — RH inteligente",
+  "description": "Plataforma de RH: recrutamento com IA, ponto por reconhecimento facial, folha, benefícios e admissão digital.",
+  "icons": [
+    { "src": "favicon-32.png", "type": "image/png", "sizes": "32x32" },
+    { "src": "icon-192.png", "type": "image/png", "sizes": "192x192", "purpose": "any" },
+    { "src": "icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "any" },
+    { "src": "icon-512.png", "type": "image/png", "sizes": "512x512", "purpose": "maskable" }
+  ],
+  "id": "/",
+  "start_url": "/app",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#F5F8FB",
+  "theme_color": "#173B67",
+  "lang": "pt-BR"
+}

@@ -1,0 +1,36 @@
+{
+  "summary": "Frontend-only iteration 3: validated the new marketing landing at '/', PWA assets, '/pricing', responsive ModuleShell and the 3 module portals (empresa, funcionário, candidato) in mobile 390x844 and desktop 1440 viewports via Playwright device emulation. PWA assets (manifest.json, service-worker.js, icon-192/512, apple-touch-icon, favicon-32) all return 200 with correct content-types; manifest has name/icons/start_url=/app/display=standalone/theme_color #173B67; index.html references manifest, apple-touch-icon and theme-color; SW registered in index.js. Landing works end-to-end: landing-page renders, service-card-0..5 visible, screen-showcase with tabs ponto/dash/candidato/folha switches the mockup on click, hero-cta-start -> /register, hero-cta-demo scrolls (scrollY 1483), nav-login -> /login, nav-pricing -> /pricing, pricing-brand -> '/'. Pricing loads 3 plans on mobile and desktop. Mobile landing: desktop nav hidden, mobile-menu-btn opens mobile-menu (Serviços/A plataforma/Recursos/App/Entrar/Ver planos); documentElement.scrollWidth == clientWidth == 390 (no horizontal overflow). Login with demo_empresa@nexo.com and demo_func@nexo.com works (both return 200 on /api/auth/login) and redirects to /app. ModuleShell on mobile: header does not wrap, 'Sair' is icon-only (text empty), tab bar scrolls horizontally (scrollWidth 933 vs clientWidth 390). All tabs of empresa (8), funcionário (7) and candidato (3) were clicked one by one in 390px: zero page-level horizontal overflow and no main-content overflow in any tab. reconcile-card, payroll-validation-card and company-contracts-card are present and visible/legible under the 'Funcionários' tab on mobile. Facial ponto (CameraCapture) modal opens with data-testid=camera-modal, fits the 390px viewport and shows no JS error. New candidate registered via /register (qa_cand_1787245837@teste.com) and the candidate portal opens responsive.",
+  "backend_issues": {"critical": [], "minor": []},
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": [
+      {"screen": "Landing - section #plataforma (ScreenShowcase tabs)", "issues": ["Active tab pill uses bg-[#173B67] inside a section whose background is linear-gradient(180deg,#0f2b4d,#173B67) — the selected pill is effectively invisible (same color as background) so the active state cannot be distinguished from plain text, while inactive tabs are white pills. Confirmed at 1440 and 390. Suggestion: use white/green (#20B486) background for the active pill on this dark section (Landing.jsx line 182)."]},
+      {"screen": "CompanyModule - Funcionários (Adicionar funcionário)", "issues": ["Native <input type=\"date\"> is used for 'Fim da experiência' and 'Aniversário'; on mobile it renders the browser default picker with US mask 'mm/dd/yyyy' in a pt-BR app. Consider the shadcn Calendar/date-picker or at least a pt-BR formatted control."]},
+      {"screen": "EmployeeModule - Ponto (mobile 390px)", "issues": ["The status row ('GPS ativo' / 'Facial não cadastrado' / 'Cadastrar rosto' button) wraps into cramped 2-line chips above the 'Registrar ponto' heading, so the heading appears after the badges — visually confusing ordering on mobile. Minor spacing/order polish."]},
+      {"screen": "Global (public/index.html)", "issues": ["<html lang=\"en\"> although the whole product is pt-BR — affects SEO/a11y and PWA locale consistency (manifest already says lang pt-BR). Change to lang=\"pt-BR\"."]},
+      {"screen": "PWA manifest", "issues": ["start_url is '/app' (protected route): installing from the landing without a session makes the standalone app open on a redirect to /login. Consider start_url '/' or '/login' for cold installs (informational, not blocking)."]}
+    ]
+  },
+  "test_report_links": ["/app/test_reports/iteration_3.json"],
+  "action_items": [
+    "Fix contrast of the active ScreenShowcase tab on the dark #plataforma section (Landing.jsx:182).",
+    "Set <html lang=\"pt-BR\"> in /app/frontend/public/index.html.",
+    "Optional: replace native date inputs in CompanyModule employee form with a pt-BR date picker.",
+    "Optional: polish EmployeeModule Ponto header ordering/wrapping on <400px.",
+    "Optional: reconsider manifest start_url for non-authenticated installs."
+  ],
+  "critical_code_review_comments": [
+    "Landing.jsx (455 lines) is close to the size threshold; consider extracting ScreenShowcase/mockups into a components file if it grows further.",
+    "ScreenShowcase auto-rotates every 3.8s and clearInterval is only called on manual click — behaviour is fine, but the interval is never restarted after a manual selection (carousel stops permanently); confirm this is intended.",
+    "Landing produces repeated 401 responses for the auth session endpoint on the public page (6 console 'Failed to load resource: 401' entries). Not user-visible, but consider skipping the session bootstrap on public routes to reduce noise."
+  ],
+  "updated_files": [],
+  "success_rate": {"backend": "not tested (frontend-only request)", "frontend": "100% of requested flows functional; 5 cosmetic/design findings"},
+  "seed_data_creation": "Registered one candidate account: qa_cand_1787245837@teste.com / Teste@123 (role candidate) via /register. No other data created; demo accounts already existed.",
+  "should_call_test_agent_after_fix": false,
+  "should_main_agent_self_test": true,
+  "test_credentials": "demo_empresa@nexo.com / Demo@123 and demo_func@nexo.com / Demo@123 both valid (login 200). /app/memory/test_credentials.md is accurate.",
+  "context_for_next_testing_agent": "Playwright device emulation at 390x844 works via page.set_viewport_size; overflow was measured with document.documentElement.scrollWidth vs clientWidth plus a per-element getBoundingClientRect scan (scoped to 'main' to ignore the intentionally scrollable tab bar). Register form inputs have no type=text — use data-testid register-name/email/password/submit and role-candidate. When testing the employee Ponto tab, the CameraCapture modal (data-testid=camera-modal) blocks clicks on logout-btn; close it first. Company cards reconcile-card/payroll-validation-card/company-contracts-card live in the 'Funcionários' tab.",
+  "rca_of_the_issue": "No functional defects found. The only real visual defect is a color-token mismatch: the active carousel tab reuses the brand navy that is also the section gradient end color, so the selected state loses all contrast."
+}

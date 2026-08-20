@@ -4,6 +4,7 @@ import { AuthProvider, useAuth } from "@/context/AuthContext";
 import { Toaster } from "sonner";
 import { Loader2 } from "lucide-react";
 import Pricing from "@/pages/Pricing";
+import Landing from "@/pages/Landing";
 import PaymentSuccess from "@/pages/PaymentSuccess";
 import PaymentCancel from "@/pages/PaymentCancel";
 import { Login, Register } from "@/pages/Auth";
@@ -32,7 +33,8 @@ function App() {
         <Toaster position="top-right" richColors />
         <BrowserRouter>
           <Routes>
-            <Route path="/" element={<Pricing />} />
+            <Route path="/" element={<Landing />} />
+            <Route path="/pricing" element={<Pricing />} />
             <Route path="/app" element={<Home />} />
             <Route path="/dashboard" element={<Navigate to="/app" replace />} />
             <Route path="/login" element={<Login />} />

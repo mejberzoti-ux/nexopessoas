@@ -312,20 +312,20 @@ function PontoTab() {
       )}
 
       <Card className="mb-5">
-        <div className="flex items-center justify-between mb-4">
+        <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3 mb-4">
           <div>
-            <div className="flex items-center gap-2 text-sm text-[#667085]">
-              <MapPin className="h-4 w-4" /> GPS ativo
+            <h3 className="font-display font-bold text-[#173B67]">Registrar ponto</h3>
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-[#667085] mt-1.5">
+              <span className="inline-flex items-center gap-1"><MapPin className="h-4 w-4" /> GPS ativo</span>
               {enrolled ? (
                 <span className="inline-flex items-center gap-1 text-[#20B486] font-semibold"><ShieldCheck className="h-4 w-4" /> Facial ativo</span>
               ) : (
-                <span className="text-[#E9826E]">Facial não cadastrado</span>
+                <span className="inline-flex items-center gap-1 text-[#E9826E]">Facial não cadastrado</span>
               )}
             </div>
-            <h3 className="font-display font-bold text-[#173B67] mt-1">Registrar ponto</h3>
           </div>
           {!enrolled && (
-            <Btn data-testid="enroll-face-btn" onClick={() => setCamMode("enroll")} variant="purple">
+            <Btn data-testid="enroll-face-btn" onClick={() => setCamMode("enroll")} variant="purple" className="w-full sm:w-auto shrink-0">
               <ScanFace className="h-4 w-4" /> Cadastrar rosto
             </Btn>
           )}

@@ -57,13 +57,15 @@ export default function Pricing() {
     <div className="min-h-screen" data-testid="pricing-page">
       {/* Header */}
       <header className="border-b border-slate-200 bg-white/70 backdrop-blur sticky top-0 z-10">
-        <div className="max-w-6xl mx-auto px-6 py-4 flex items-center gap-2">
-          <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#173B67] to-[#2C75B9] flex items-center justify-center">
-            <Zap className="h-5 w-5 text-white" />
-          </div>
-          <span className="font-display text-xl font-extrabold tracking-tight text-[#173B67]">
-            Nexo Pessoas
-          </span>
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-4 flex items-center gap-2">
+          <button onClick={() => navigate("/")} className="flex items-center gap-2" data-testid="pricing-brand">
+            <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#173B67] to-[#2C75B9] flex items-center justify-center">
+              <Zap className="h-5 w-5 text-white" />
+            </div>
+            <span className="font-display text-xl font-extrabold tracking-tight text-[#173B67]">
+              Nexo Pessoas
+            </span>
+          </button>
           <div className="ml-auto flex items-center gap-3">
             <button
               data-testid="nav-login"

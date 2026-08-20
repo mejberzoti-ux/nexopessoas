@@ -62,7 +62,7 @@ export default function PaymentSuccess() {
           </>
         )}
         <Link
-          to="/"
+          to="/pricing"
           data-testid="back-to-plans"
           className="mt-7 inline-flex items-center gap-2 text-sm font-semibold text-[#173B67] hover:underline"
         >
