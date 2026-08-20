@@ -4,12 +4,13 @@ import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import { toast } from "sonner";
-import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown } from "lucide-react";
+import { Plus, Sparkles, Loader2, Users, Star, ChevronRight, UserPlus, FileText, Copy, Check, X, Crown, CreditCard } from "lucide-react";
 
 const TABS = [
   { id: "jobs", label: "Vagas & IA" },
   { id: "pool", label: "Banco de Talentos" },
   { id: "employees", label: "Funcionários" },
+  { id: "benefits", label: "Benefícios" },
   { id: "atestados", label: "Atestados" },
   { id: "feed", label: "Feed" },
 ];
@@ -328,6 +329,131 @@ function AtestadosTab() {
 
 const PLAN_META = { basico: "Básico", intermediario: "Intermediário", avancado: "Avançado" };
 
+function BenefitsTab() {
+  const [providers, setProviders] = useState([]);
+  const [emps, setEmps] = useState([]);
+  const [cards, setCards] = useState([]);
+  const [orders, setOrders] = useState([]);
+  const [apiKey, setApiKey] = useState("");
+  const [f, setF] = useState({ employee_id: "", provider: "caju", cats: {} });
+  const [loading, setLoading] = useState(false);
+
+  const load = () => {
+    api.get("/benefits/company").then((r) => setCards(r.data.cards));
+    api.get("/benefits/orders").then((r) => setOrders(r.data.orders));
+  };
+  useEffect(() => {
+    api.get("/benefits/providers").then((r) => setProviders(r.data.providers));
+    api.get("/company/employees").then((r) => setEmps(r.data.employees));
+    load();
+  }, []);
+
+  const selProvider = providers.find((p) => p.id === f.provider);
+
+  const assign = async () => {
+    if (!f.employee_id) return toast.error("Selecione o funcionário");
+    const categories = Object.fromEntries(Object.entries(f.cats).filter(([, v]) => Number(v) > 0).map(([k, v]) => [k, Number(v)]));
+    if (!Object.keys(categories).length) return toast.error("Informe ao menos um valor");
+    try {
+      await api.post("/benefits/assign", { employee_id: f.employee_id, provider: f.provider, categories });
+      toast.success("Benefício atribuído");
+      setF({ ...f, cats: {} });
+      load();
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro"); }
+  };
+
+  const recharge = async () => {
+    setLoading(true);
+    try {
+      const { data } = await api.post("/benefits/recharge", {});
+      toast.success(`${data.message} · Total R$ ${data.total}`);
+      load();
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro"); }
+    finally { setLoading(false); }
+  };
+
+  const genKey = async () => {
+    const { data } = await api.post("/benefits/api-key");
+    setApiKey(data.api_key);
+    toast.success("Chave de API gerada");
+  };
+
+  return (
+    <div className="grid gap-5 lg:grid-cols-2" data-testid="benefits-tab">
+      <Card>
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><CreditCard className="h-5 w-5" /> Atribuir benefício</h3>
+        <div className="grid gap-3">
+          <select data-testid="benefit-employee" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={f.employee_id} onChange={(e) => setF({ ...f, employee_id: e.target.value })}>
+            <option value="">Selecione o funcionário</option>
+            {emps.map((e2, i) => <option key={i} value={e2.id}>{e2.name}</option>)}
+          </select>
+          <div className="flex flex-wrap gap-2" data-testid="benefit-provider-selector">
+            {providers.map((p) => (
+              <button key={p.id} data-testid={`provider-${p.id}`} onClick={() => setF({ ...f, provider: p.id, cats: {} })}
+                className={`rounded-full px-3 py-1.5 text-sm font-medium border ${f.provider === p.id ? "text-white border-transparent" : "text-[#667085] border-slate-200"}`}
+                style={f.provider === p.id ? { backgroundColor: p.color } : {}}>
+                {p.name} <span className="text-[10px] opacity-80">{p.mode === "live" ? "live" : "sandbox"}</span>
+              </button>
+            ))}
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            {(selProvider?.categories || []).map((c) => (
+              <div key={c}>
+                <label className="text-xs text-[#667085]">{c} (R$/mês)</label>
+                <Input data-testid={`benefit-cat-${c}`} type="number" value={f.cats[c] || ""} onChange={(e) => setF({ ...f, cats: { ...f.cats, [c]: e.target.value } })} />
+              </div>
+            ))}
+          </div>
+          <Btn data-testid="benefit-assign" onClick={assign} variant="accent">Atribuir cartão</Btn>
+        </div>
+
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <h4 className="font-semibold text-[#173B67] text-sm mb-2">API para sistemas externos (contábil)</h4>
+          <Btn data-testid="benefit-apikey" onClick={genKey} variant="ghost">Gerar chave de API</Btn>
+          {apiKey && (
+            <div className="mt-2 text-xs bg-slate-50 rounded-lg p-2 break-all font-mono" data-testid="benefit-apikey-value">
+              {apiKey}
+              <p className="mt-1 font-sans text-[#667085]">GET /api/partner/benefits?employee_email=... · header X-API-Key</p>
+            </div>
+          )}
+        </div>
+      </Card>
+
+      <Card>
+        <div className="flex items-center justify-between mb-3">
+          <h3 className="font-display font-bold text-[#173B67]">Cartões ({cards.length})</h3>
+          <Btn data-testid="benefit-recharge-all" onClick={recharge} disabled={loading || !cards.length} variant="purple">
+            {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CreditCard className="h-4 w-4" />} Recarregar todos
+          </Btn>
+        </div>
+        {cards.length === 0 && <p className="text-sm text-[#667085]">Nenhum cartão atribuído.</p>}
+        <div className="space-y-2">
+          {cards.map((c, i) => {
+            const p = providers.find((x) => x.id === c.provider) || {};
+            return (
+              <div key={i} className="rounded-xl border border-slate-200 p-3">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#173B67] text-sm">{c.employee_name}</span>
+                  <span className="text-xs font-semibold px-2 py-0.5 rounded-full text-white" style={{ backgroundColor: p.color || "#173B67" }}>{p.name || c.provider}</span>
+                </div>
+                <p className="text-xs text-[#667085] font-mono mt-0.5">{c.card_number_masked}</p>
+                <div className="mt-1 flex flex-wrap gap-2 text-xs">
+                  {Object.entries(c.balances || {}).map(([k, v]) => (
+                    <span key={k} className="rounded bg-slate-100 px-2 py-0.5">{k}: <b>R$ {Number(v).toFixed(2)}</b></span>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        {orders.length > 0 && (
+          <p className="mt-3 text-xs text-[#667085]">{orders.length} recarga(s) · última R$ {orders[0].total}</p>
+        )}
+      </Card>
+    </div>
+  );
+}
+
 export default function CompanyModule() {
   const [tab, setTab] = useState("jobs");
   const { user } = useAuth();
@@ -343,6 +469,7 @@ export default function CompanyModule() {
       {tab === "jobs" && <JobsTab />}
       {tab === "pool" && <PoolTab />}
       {tab === "employees" && <EmployeesTab />}
+      {tab === "benefits" && <BenefitsTab />}
       {tab === "atestados" && <AtestadosTab />}
       {tab === "feed" && <Feed canPost={true} />}
     </ModuleShell>

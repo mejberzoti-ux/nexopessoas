@@ -4,14 +4,62 @@ import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShel
 import Feed from "@/components/Feed";
 import CameraCapture from "@/components/CameraCapture";
 import { toast } from "sonner";
-import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2, ScanFace, Sparkles, ShieldCheck } from "lucide-react";
+import { MapPin, Clock, LogIn, LogOut, Coffee, FileText, Stethoscope, Loader2, ScanFace, Sparkles, ShieldCheck, CreditCard } from "lucide-react";
 
 const TABS = [
   { id: "ponto", label: "Ponto" },
   { id: "holerite", label: "Holerite" },
+  { id: "benefits", label: "Benefícios" },
   { id: "atestado", label: "Atestado" },
   { id: "feed", label: "Feed" },
 ];
+
+function BenefitsTab() {
+  const [cards, setCards] = useState([]);
+  const [txs, setTxs] = useState([]);
+  useEffect(() => {
+    api.get("/benefits/me").then((r) => { setCards(r.data.cards); setTxs(r.data.transactions); });
+  }, []);
+  return (
+    <div className="max-w-2xl grid gap-4" data-testid="employee-benefits-tab">
+      {cards.length === 0 && <p className="text-sm text-[#667085]">Nenhum cartão de benefício ainda.</p>}
+      {cards.map((c, i) => {
+        const meta = c.provider_meta || {};
+        return (
+          <div key={i} data-testid={`benefit-card-${i}`} className="rounded-2xl p-5 text-white shadow-lg"
+            style={{ background: `linear-gradient(135deg, ${meta.color || "#173B67"}, #263238)` }}>
+            <div className="flex items-center justify-between">
+              <span className="font-display font-bold text-lg">{meta.name || c.provider}</span>
+              <CreditCard className="h-6 w-6 opacity-80" />
+            </div>
+            <p className="mt-4 font-mono tracking-widest">{c.card_number_masked}</p>
+            <div className="mt-3 flex flex-wrap gap-3">
+              {Object.entries(c.balances || {}).map(([k, v]) => (
+                <div key={k}>
+                  <p className="text-xs opacity-70">{k}</p>
+                  <p className="font-display font-bold">{brl(v)}</p>
+                </div>
+              ))}
+            </div>
+          </div>
+        );
+      })}
+      {txs.length > 0 && (
+        <Card>
+          <h3 className="font-display font-bold text-[#173B67] mb-2">Extrato</h3>
+          <div className="space-y-1.5">
+            {txs.map((t, i) => (
+              <div key={i} className="flex items-center justify-between text-sm">
+                <span className="capitalize text-[#263238]">{t.type} · {t.provider}</span>
+                <span className="text-[#20B486] font-semibold">+ {brl(t.total)}</span>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </div>
+  );
+}
 
 function PontoTab() {
   const [records, setRecords] = useState([]);
@@ -244,6 +292,7 @@ export default function EmployeeModule() {
     <ModuleShell title="Área do Funcionário" tabs={TABS} active={tab} onTab={setTab}>
       {tab === "ponto" && <PontoTab />}
       {tab === "holerite" && <HoleriteTab />}
+      {tab === "benefits" && <BenefitsTab />}
       {tab === "atestado" && <AtestadoTab />}
       {tab === "feed" && <Feed canPost={false} />}
     </ModuleShell>

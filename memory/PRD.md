@@ -42,6 +42,11 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
 ## Backlog priorizado
+### 2026-06 — Cartões de Benefícios (Caju/Ticket/Alelo/iFood/VR/Flash/Sodexo)
+- Módulo de benefícios: empresa atribui cartão por funcionário (provedor + categorias VR/VA/VT/Mobilidade/Saúde/HomeOffice/Cultura com valores), recarga mensal, ordens; funcionário vê cartões/saldos/extrato.
+- Camada de conectores por provedor (provider_issue_card/provider_recharge) em modo **MOCK/sandbox**; vira "live" se houver BENEFIT_<PROVIDER>_API_KEY. **REQUER contrato B2B + credenciais de cada provedor para operar de verdade.**
+- API externa com chave por empresa: POST /benefits/api-key + GET /api/partner/benefits (header X-API-Key) para sistemas contábeis.
+- Gating: gestão de benefícios exige plano Intermediário+. Validado por API (Caju VR 800/VT 250 → recarga 1050 → saldos + partner API).
 ### 2026-06 — Ponto Facial + Atestado IA + Gating + Jogos
 - Ponto facial: cadastro de rosto + verificação por IA (visão gpt-5.4) comparando selfie x referência, com confiança e prova de vida (não bloqueante). GPS mantido. Object storage para imagens.
 - Atestado inteligente: upload de foto, IA extrai datas/dias/CID/abono sugerido + recomendação; empresa abona/rejeita (POST /company/atestados/{id}/decision).

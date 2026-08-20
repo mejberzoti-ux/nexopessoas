@@ -919,6 +919,160 @@ async def comment_post(post_id: str, data: CommentInput, user: dict = Depends(ge
     return {"comment": comment}
 
 
+# ================= BENEFÍCIOS (cartões) =================
+# Conectores por provedor. Modo MOCK/sandbox até credenciais reais (contrato B2B por provedor).
+BENEFIT_PROVIDERS = [
+    {"id": "caju", "name": "Caju", "color": "#00E0A4", "categories": ["VR", "VA", "VT", "Mobilidade", "Saude", "HomeOffice", "Cultura"]},
+    {"id": "ticket", "name": "Ticket (Edenred)", "color": "#E2001A", "categories": ["VR", "VA", "VT"]},
+    {"id": "alelo", "name": "Alelo", "color": "#00AA4F", "categories": ["VR", "VA", "VT", "Mobilidade"]},
+    {"id": "ifood", "name": "iFood Benefícios", "color": "#EA1D2C", "categories": ["VR", "VA"]},
+    {"id": "vr", "name": "VR (Pluxee)", "color": "#1E22AA", "categories": ["VR", "VA", "VT"]},
+    {"id": "flash", "name": "Flash", "color": "#FF3B6B", "categories": ["VR", "VA", "VT", "Mobilidade", "Saude", "HomeOffice"]},
+    {"id": "sodexo", "name": "Sodexo/Pluxee", "color": "#D2001A", "categories": ["VR", "VA", "VT"]},
+]
+BENEFIT_PROVIDER_IDS = {p["id"] for p in BENEFIT_PROVIDERS}
+
+
+def provider_mode(provider_id: str) -> str:
+    # Ativa modo "live" se houver credencial no ambiente: BENEFIT_<PROVIDER>_API_KEY
+    return "live" if os.environ.get(f"BENEFIT_{provider_id.upper()}_API_KEY") else "mock"
+
+
+def provider_issue_card(provider_id: str, employee_id: str) -> dict:
+    # MOCK: emite um cartão virtual. Em modo live, chamaria a API do provedor.
+    last4 = str(abs(hash(provider_id + employee_id)) % 10000).zfill(4)
+    return {"card_number_masked": f"•••• •••• •••• {last4}", "provider_ref": f"{provider_id}_{uuid.uuid4().hex[:10]}",
+            "mode": provider_mode(provider_id)}
+
+
+def provider_recharge(provider_id: str, card: dict, amounts: dict) -> dict:
+    # MOCK: confirma a recarga. Em modo live, chamaria a API do provedor e retornaria o status real.
+    return {"status": "confirmado", "provider_ref": f"rchg_{uuid.uuid4().hex[:10]}",
+            "mode": provider_mode(provider_id), "amount": round(sum(amounts.values()), 2)}
+
+
+class BenefitAssign(BaseModel):
+    employee_id: str
+    provider: str
+    categories: dict  # {"VR": 800.0, "VT": 250.0}
+
+
+@api_router.get("/benefits/providers")
+async def benefits_providers(user: dict = Depends(get_current_user)):
+    return {"providers": [{**p, "mode": provider_mode(p["id"])} for p in BENEFIT_PROVIDERS]}
+
+
+@api_router.post("/benefits/assign")
+async def benefits_assign(data: BenefitAssign, user: dict = Depends(require_role("company"))):
+    if company_plan_level(user) < 2:
+        raise HTTPException(402, "A gestão de benefícios exige o plano Intermediário ou superior.")
+    if data.provider not in BENEFIT_PROVIDER_IDS:
+        raise HTTPException(400, "Provedor não suportado")
+    emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
+    if not emp:
+        raise HTTPException(404, "Funcionário não encontrado")
+    categories = {k: float(v) for k, v in data.categories.items() if float(v or 0) > 0}
+    existing = await db.benefit_cards.find_one({"company_id": user["id"], "employee_id": data.employee_id, "provider": data.provider})
+    if existing:
+        await db.benefit_cards.update_one({"id": existing["id"]}, {"$set": {"categories": categories}})
+        card = await db.benefit_cards.find_one({"id": existing["id"]}, {"_id": 0})
+    else:
+        issued = provider_issue_card(data.provider, data.employee_id)
+        card = {"id": str(uuid.uuid4()), "company_id": user["id"], "employee_id": data.employee_id,
+                "employee_name": emp.get("name"), "provider": data.provider,
+                "card_number_masked": issued["card_number_masked"], "provider_ref": issued["provider_ref"],
+                "categories": categories, "balances": {k: 0.0 for k in categories},
+                "status": "ativo", "mode": issued["mode"], "created_at": datetime.now(timezone.utc).isoformat()}
+        await db.benefit_cards.insert_one(dict(card))
+        card.pop("_id", None)
+    return {"message": "Benefício atribuído", "card": card}
+
+
+@api_router.get("/benefits/company")
+async def benefits_company(user: dict = Depends(require_role("company"))):
+    cards = await db.benefit_cards.find({"company_id": user["id"]}, {"_id": 0}).to_list(1000)
+    return {"cards": cards}
+
+
+class RechargeInput(BaseModel):
+    card_id: Optional[str] = None  # None = recarregar todos
+
+
+@api_router.post("/benefits/recharge")
+async def benefits_recharge(data: RechargeInput, user: dict = Depends(require_role("company"))):
+    if company_plan_level(user) < 2:
+        raise HTTPException(402, "A gestão de benefícios exige o plano Intermediário ou superior.")
+    q = {"company_id": user["id"], "status": "ativo"}
+    if data.card_id:
+        q["id"] = data.card_id
+    cards = await db.benefit_cards.find(q).to_list(1000)
+    if not cards:
+        raise HTTPException(404, "Nenhum cartão para recarregar")
+    order_id = str(uuid.uuid4())
+    total = 0.0
+    results = []
+    now = datetime.now(timezone.utc).isoformat()
+    for card in cards:
+        amounts = card.get("categories", {})
+        res = provider_recharge(card["provider"], card, amounts)
+        new_balances = {k: round(card.get("balances", {}).get(k, 0) + v, 2) for k, v in amounts.items()}
+        await db.benefit_cards.update_one({"id": card["id"]}, {"$set": {"balances": new_balances}})
+        await db.benefit_transactions.insert_one({
+            "id": str(uuid.uuid4()), "order_id": order_id, "company_id": user["id"],
+            "employee_id": card["employee_id"], "card_id": card["id"], "provider": card["provider"],
+            "type": "recarga", "amounts": amounts, "total": round(sum(amounts.values()), 2),
+            "provider_ref": res["provider_ref"], "mode": res["mode"], "created_at": now})
+        total += sum(amounts.values())
+        results.append({"employee_name": card.get("employee_name"), "provider": card["provider"],
+                        "total": round(sum(amounts.values()), 2), "mode": res["mode"]})
+    await db.benefit_orders.insert_one({
+        "id": order_id, "company_id": user["id"], "cards": len(cards), "total": round(total, 2),
+        "status": "processado", "created_at": now})
+    return {"message": f"Recarga processada ({len(cards)} cartão(ões))", "order_id": order_id,
+            "total": round(total, 2), "results": results}
+
+
+@api_router.get("/benefits/orders")
+async def benefits_orders(user: dict = Depends(require_role("company"))):
+    orders = await db.benefit_orders.find({"company_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"orders": orders}
+
+
+@api_router.get("/benefits/me")
+async def benefits_me(user: dict = Depends(require_role("employee"))):
+    cards = await db.benefit_cards.find({"employee_id": user["id"]}, {"_id": 0}).to_list(100)
+    txs = await db.benefit_transactions.find({"employee_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    provider_map = {p["id"]: p for p in BENEFIT_PROVIDERS}
+    for c in cards:
+        c["provider_meta"] = provider_map.get(c["provider"], {})
+    return {"cards": cards, "transactions": txs}
+
+
+# ---- API para sistemas externos (chave por empresa) ----
+@api_router.post("/benefits/api-key")
+async def gen_benefits_api_key(user: dict = Depends(require_role("company"))):
+    key = "nxb_" + secrets.token_urlsafe(24)
+    await db.users.update_one({"_id": ObjectId(user["id"])}, {"$set": {"benefits_api_key": key}})
+    return {"api_key": key, "usage": "Envie no header X-API-Key para GET /api/partner/benefits?employee_email="}
+
+
+@api_router.get("/partner/benefits")
+async def partner_benefits(employee_email: Optional[str] = None, x_api_key: str = Header(None)):
+    if not x_api_key:
+        raise HTTPException(401, "X-API-Key obrigatório")
+    company = await db.users.find_one({"benefits_api_key": x_api_key, "role": "company"})
+    if not company:
+        raise HTTPException(401, "Chave inválida")
+    q = {"company_id": str(company["_id"])}
+    if employee_email:
+        emp = await db.users.find_one({"email": employee_email.lower(), "company_id": str(company["_id"])})
+        if not emp:
+            raise HTTPException(404, "Funcionário não encontrado")
+        q["employee_id"] = str(emp["_id"])
+    cards = await db.benefit_cards.find(q, {"_id": 0, "provider_ref": 0}).to_list(1000)
+    return {"company": company.get("name"), "cards": cards}
+
+
 # ================= PAYMENTS =================
 class CheckoutRequest(BaseModel):
     lookup_key: str
