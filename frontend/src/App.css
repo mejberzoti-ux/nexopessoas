@@ -21,3 +21,9 @@ body {
 .App { min-height: 100vh; }
 
 .font-display { font-family: 'Manrope', sans-serif; }
+
+@media print {
+  .no-print { display: none !important; }
+  body { background: #fff; }
+  main { padding: 0 !important; }
+}

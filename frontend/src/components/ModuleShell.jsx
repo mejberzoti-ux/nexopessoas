@@ -9,7 +9,7 @@ export default function ModuleShell({ title, tabs, active, onTab, children, righ
   const nav = useNavigate();
   return (
     <div className="min-h-screen bg-[#F5F8FB]">
-      <header className="border-b border-slate-200 bg-white sticky top-0 z-20">
+      <header className="border-b border-slate-200 bg-white sticky top-0 z-20 no-print">
         <div className="max-w-6xl mx-auto px-6 py-3 flex items-center gap-3">
           <div className="h-9 w-9 rounded-xl bg-gradient-to-br from-[#173B67] to-[#2C75B9] flex items-center justify-center">
             <Zap className="h-5 w-5 text-white" />

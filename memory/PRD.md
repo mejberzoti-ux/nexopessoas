@@ -42,6 +42,11 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Testado: backend 29/29 + frontend 100% (test_reports/iteration_1.json). Fix brute-force via X-Forwarded-For.
 
 ## Backlog priorizado
+### 2026-06 — PDF, 13º/Férias, Contratos
+- Export PDF do dashboard de DP via impressão do navegador (window.print + CSS de impressão que oculta nav/filtros); CSV mantido.
+- 13º e Férias no motor de folha: 13º proporcional (INSS+IRRF) e férias (base + 1/3 constitucional, INSS+IRRF). Validado (13º net 3.464,04; férias net 4.359,38).
+- Contratos CLT/PJ: empresa gera contrato (template por tipo) para o funcionário; funcionário assina eletronicamente (aceite in-app com nome/IP/timestamp/hash). Validado (gerado→assinado). MOCK: assinatura certificada por provedor externo ainda não integrada.
+- PENDENTE: Login Google (Emergent-managed) e LinkedIn (requer credenciais) — integração de auth para próxima etapa.
 ### 2026-06 — Férias, Avaliação 360, Trilha de Carreira, Export CSV
 - Férias: funcionário solicita; empresa aprova/rejeita; alerta de vencimento passa a ignorar quem tem férias aprovadas no último ano (sem falso positivo). Validado (alerta 1→0 após aprovação).
 - Avaliação 360: empresa cria ciclo (avaliado + competências + avaliadores + autoavaliação); avaliadores respondem notas 1-5 + comentário; empresa vê médias por competência e progresso. Validado (Comunicação 4.0 / Técnico 5.0).

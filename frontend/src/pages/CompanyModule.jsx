@@ -198,7 +198,7 @@ function EmployeesTab() {
   const [emps, setEmps] = useState([]);
   const [depts, setDepts] = useState([]);
   const [form, setForm] = useState({ name: "", email: "", position: "", birthday: "", department_id: "", contract_type: "CLT", experience_end_date: "" });
-  const [holForm, setHolForm] = useState({ employee_id: "", reference: "", gross: "", other_deductions: "" });
+  const [holForm, setHolForm] = useState({ employee_id: "", reference: "", gross: "", other_deductions: "", tipo: "mensal", days: "30" });
   const load = () => api.get("/company/employees").then((r) => setEmps(r.data.employees));
   useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, []);
 
@@ -221,16 +221,31 @@ function EmployeesTab() {
     } catch (e) { toast.error("Erro ao desligar"); }
   };
 
-  const createHolerite = async () => {
-    if (!holForm.employee_id || !holForm.reference || !holForm.gross) return toast.error("Preencha os campos do holerite");
+  const genContract = async (emp) => {
+    const salary = parseFloat(window.prompt(`Salário/remuneração para o contrato de ${emp.name} (${emp.contract_type}):`, "") || "0");
+    if (!salary) return;
     try {
-      const { data } = await api.post("/company/holerite", {
-        employee_id: holForm.employee_id, reference: holForm.reference,
-        gross: parseFloat(holForm.gross), other_deductions: parseFloat(holForm.other_deductions || 0) });
+      await api.post("/company/contracts", { employee_id: emp.id, salary, role: emp.position });
+      toast.success("Contrato gerado e enviado para assinatura do colaborador");
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro ao gerar contrato"); }
+  };
+
+  const createHolerite = async () => {
+    if (!holForm.employee_id || !holForm.gross) return toast.error("Selecione o funcionário e o salário");
+    try {
+      let data;
+      if (holForm.tipo === "decimo") {
+        ({ data } = await api.post("/company/holerite/decimo", { employee_id: holForm.employee_id, gross: parseFloat(holForm.gross), months: 12 }));
+      } else if (holForm.tipo === "ferias") {
+        ({ data } = await api.post("/company/holerite/ferias", { employee_id: holForm.employee_id, gross: parseFloat(holForm.gross), days: parseInt(holForm.days || 30) }));
+      } else {
+        if (!holForm.reference) return toast.error("Informe a referência");
+        ({ data } = await api.post("/company/holerite", { employee_id: holForm.employee_id, reference: holForm.reference, gross: parseFloat(holForm.gross), other_deductions: parseFloat(holForm.other_deductions || 0) }));
+      }
       const h = data.holerite;
-      toast.success(`Holerite: líquido ${h.net.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})} (INSS/IRRF/VT automáticos)`, { duration: 7000 });
-      setHolForm({ employee_id: "", reference: "", gross: "", other_deductions: "" });
-    } catch (e) { toast.error("Erro ao gerar holerite"); }
+      toast.success(`${data.message}: líquido ${h.net.toLocaleString("pt-BR",{style:"currency",currency:"BRL"})}`, { duration: 7000 });
+      setHolForm({ employee_id: "", reference: "", gross: "", other_deductions: "", tipo: "mensal", days: "30" });
+    } catch (e) { toast.error("Erro ao gerar"); }
   };
 
   return (
@@ -255,18 +270,24 @@ function EmployeesTab() {
           <Btn data-testid="emp-add" onClick={add} variant="accent">Adicionar</Btn>
         </div>
 
-        <h3 className="font-display font-bold text-[#173B67] mt-6 mb-3 flex items-center gap-2"><FileText className="h-5 w-5" /> Gerar holerite (INSS/IRRF/VT auto)</h3>
+        <h3 className="font-display font-bold text-[#173B67] mt-6 mb-3 flex items-center gap-2"><FileText className="h-5 w-5" /> Gerar holerite / 13º / Férias</h3>
         <div className="grid gap-3">
           <select data-testid="hol-emp" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.employee_id} onChange={(e) => setHolForm({ ...holForm, employee_id: e.target.value })}>
             <option value="">Selecione o funcionário</option>
             {emps.filter((e) => e.status !== "desligado").map((e2, i) => <option key={i} value={e2.id}>{e2.name}</option>)}
           </select>
-          <div className="grid grid-cols-3 gap-3">
-            <Input placeholder="Ref (06/2026)" value={holForm.reference} onChange={(e) => setHolForm({ ...holForm, reference: e.target.value })} />
+          <div className="grid grid-cols-2 gap-3">
+            <select data-testid="hol-tipo" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.tipo} onChange={(e) => setHolForm({ ...holForm, tipo: e.target.value })}>
+              <option value="mensal">Mensal</option>
+              <option value="decimo">13º salário</option>
+              <option value="ferias">Férias</option>
+            </select>
             <Input placeholder="Salário bruto" type="number" value={holForm.gross} onChange={(e) => setHolForm({ ...holForm, gross: e.target.value })} />
-            <Input placeholder="Outros descontos" type="number" value={holForm.other_deductions} onChange={(e) => setHolForm({ ...holForm, other_deductions: e.target.value })} />
+            {holForm.tipo === "mensal" && <Input placeholder="Ref (06/2026)" value={holForm.reference} onChange={(e) => setHolForm({ ...holForm, reference: e.target.value })} />}
+            {holForm.tipo === "mensal" && <Input placeholder="Outros descontos" type="number" value={holForm.other_deductions} onChange={(e) => setHolForm({ ...holForm, other_deductions: e.target.value })} />}
+            {holForm.tipo === "ferias" && <Input placeholder="Dias de férias" type="number" value={holForm.days} onChange={(e) => setHolForm({ ...holForm, days: e.target.value })} />}
           </div>
-          <Btn data-testid="hol-create" onClick={createHolerite}>Gerar holerite</Btn>
+          <Btn data-testid="hol-create" onClick={createHolerite}>Calcular e gerar</Btn>
         </div>
       </Card>
 
@@ -284,9 +305,14 @@ function EmployeesTab() {
                 {e2.status === "desligado" ? (
                   <span className="text-xs rounded-full bg-[#E9826E]/10 text-[#E9826E] px-2 py-0.5 font-semibold">desligado</span>
                 ) : (
-                  <button data-testid={`terminate-${i}`} onClick={() => terminate(e2.id)} className="text-xs inline-flex items-center gap-1 text-[#E9826E] hover:underline font-semibold">
-                    <UserMinus className="h-3.5 w-3.5" /> Desligar
-                  </button>
+                  <>
+                    <button data-testid={`contract-${i}`} onClick={() => genContract(e2)} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] hover:underline font-semibold">
+                      <FileText className="h-3.5 w-3.5" /> Contrato
+                    </button>
+                    <button data-testid={`terminate-${i}`} onClick={() => terminate(e2.id)} className="text-xs inline-flex items-center gap-1 text-[#E9826E] hover:underline font-semibold">
+                      <UserMinus className="h-3.5 w-3.5" /> Desligar
+                    </button>
+                  </>
                 )}
               </div>
             </div>
@@ -470,7 +496,7 @@ function ManagementTab() {
 
   return (
     <div className="grid gap-5" data-testid="management-tab">
-      <div className="flex flex-wrap gap-3 items-center">
+      <div className="flex flex-wrap gap-3 items-center no-print">
         <span className="text-sm font-semibold text-[#173B67]">Filtros:</span>
         <select data-testid="filter-dept" className="rounded-xl border border-slate-200 px-3 py-2 text-sm bg-white" value={deptFilter} onChange={(e) => setDeptFilter(e.target.value)}>
           <option value="">Todos os setores</option>
@@ -484,6 +510,7 @@ function ManagementTab() {
           <option value="365">Últimos 12 meses</option>
         </select>
         <Btn data-testid="export-csv" onClick={exportCsv} variant="ghost" className="ml-auto"><FileText className="h-4 w-4" /> Exportar CSV</Btn>
+        <Btn data-testid="export-pdf" onClick={() => window.print()} variant="ghost"><FileText className="h-4 w-4" /> Exportar PDF</Btn>
       </div>
 
       <div className="grid gap-4 md:grid-cols-4">

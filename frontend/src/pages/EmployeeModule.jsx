@@ -61,14 +61,24 @@ function EmpDevTab() {
   const [evals, setEvals] = useState([]);
   const [tracks, setTracks] = useState([]);
   const [myRole, setMyRole] = useState("");
+  const [contracts, setContracts] = useState([]);
   const [active, setActive] = useState(null);
   const [scores, setScores] = useState({});
   const [comment, setComment] = useState("");
   const load = () => {
     api.get("/evaluations/me").then((r) => setEvals(r.data.evaluations));
     api.get("/career-tracks").then((r) => { setTracks(r.data.tracks); setMyRole(r.data.my_role || ""); });
+    api.get("/contracts/me").then((r) => setContracts(r.data.contracts));
   };
   useEffect(() => { load(); }, []);
+
+  const signContract = async (id) => {
+    try {
+      await api.post(`/contracts/${id}/sign`);
+      toast.success("Contrato assinado eletronicamente");
+      api.get("/contracts/me").then((r) => setContracts(r.data.contracts));
+    } catch (e) { toast.error(e.response?.data?.detail || "Erro ao assinar"); }
+  };
 
   const submit = async () => {
     try {
@@ -80,7 +90,8 @@ function EmpDevTab() {
   };
 
   return (
-    <div className="grid gap-5 lg:grid-cols-2" data-testid="emp-dev-tab">
+    <div data-testid="emp-dev-tab" className="grid gap-5">
+      <div className="grid gap-5 lg:grid-cols-2">
       <Card>
         <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><Star className="h-5 w-5 text-[#7257C7]" /> Avaliações 360</h3>
         {evals.length === 0 && <p className="text-sm text-[#667085]">Nenhuma avaliação para você.</p>}
@@ -133,6 +144,28 @@ function EmpDevTab() {
                   </div>
                 ))}
               </div>
+            </div>
+          ))}
+        </div>
+      </Card>
+      </div>
+
+      <Card data-testid="emp-contracts-card">
+        <h3 className="font-display font-bold text-[#173B67] mb-3 flex items-center gap-2"><FileText className="h-5 w-5 text-[#2C75B9]" /> Meus contratos</h3>
+        {contracts.length === 0 && <p className="text-sm text-[#667085]">Nenhum contrato disponível.</p>}
+        <div className="space-y-3">
+          {contracts.map((c) => (
+            <div key={c.id} className="rounded-xl border border-slate-200 p-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[#173B67] text-sm">{c.title}</span>
+                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: c.status === "assinado" ? "#20B48620" : "#7257C720", color: c.status === "assinado" ? "#20B486" : "#7257C7" }}>{c.status === "assinado" ? "assinado" : "aguardando assinatura"}</span>
+              </div>
+              <pre className="mt-2 text-xs text-[#263238] whitespace-pre-wrap font-sans bg-slate-50 rounded-lg p-3 max-h-40 overflow-auto">{c.body}</pre>
+              {c.status === "assinado" ? (
+                <p className="mt-2 text-xs text-[#20B486]">Assinado por {c.signature?.signed_by} em {new Date(c.signature?.signed_at).toLocaleString("pt-BR")} · hash {c.signature?.hash?.slice(0,10)}</p>
+              ) : (
+                <Btn data-testid={`sign-contract-${c.id}`} onClick={() => signContract(c.id)} variant="accent" className="mt-2"><Send className="h-4 w-4" /> Assinar eletronicamente</Btn>
+              )}
             </div>
           ))}
         </div>

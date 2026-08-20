@@ -1482,6 +1482,138 @@ async def partner_benefits(employee_email: Optional[str] = None, x_api_key: str 
     return {"company": company.get("name"), "cards": cards}
 
 
+# ================= 13º, FÉRIAS (cálculo) e CONTRATOS =================
+class DecimoInput(BaseModel):
+    employee_id: str
+    gross: float
+    months: int = 12  # meses trabalhados no ano
+
+
+class FeriasCalcInput(BaseModel):
+    employee_id: str
+    gross: float
+    days: int = 30
+
+
+async def _save_holerite(user, employee_id, reference, htype, gross, inss, irrf, extra_items, net):
+    items = [{"label": "Base", "type": "provento", "value": round(gross, 2)}] + extra_items + [
+        {"label": "INSS", "type": "desconto", "value": inss},
+        {"label": "IRRF", "type": "desconto", "value": irrf}]
+    doc = {"id": str(uuid.uuid4()), "employee_id": employee_id, "company_id": user["id"],
+           "reference": reference, "type": htype, "gross": round(gross, 2),
+           "deductions": round(inss + irrf, 2), "net": round(net, 2),
+           "inss": inss, "irrf": irrf, "items": items,
+           "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.holerites.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return doc
+
+
+@api_router.post("/company/holerite/decimo")
+async def holerite_decimo(data: DecimoInput, user: dict = Depends(require_role("company"))):
+    emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
+    if not emp:
+        raise HTTPException(404, "Funcionário não encontrado")
+    valor = round(data.gross * (data.months / 12), 2)
+    inss = calc_inss(valor)
+    irrf = calc_irrf(valor - inss)
+    net = round(valor - inss - irrf, 2)
+    doc = await _save_holerite(user, data.employee_id, f"13º ({data.months}/12)", "decimo", valor, inss, irrf,
+                               [{"label": f"13º proporcional ({data.months}/12 avos)", "type": "info", "value": valor}], net)
+    return {"message": "13º calculado", "holerite": doc}
+
+
+@api_router.post("/company/holerite/ferias")
+async def holerite_ferias(data: FeriasCalcInput, user: dict = Depends(require_role("company"))):
+    emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
+    if not emp:
+        raise HTTPException(404, "Funcionário não encontrado")
+    base = round(data.gross / 30 * data.days, 2)
+    terco = round(base / 3, 2)
+    bruto = round(base + terco, 2)
+    inss = calc_inss(bruto)
+    irrf = calc_irrf(bruto - inss)
+    net = round(bruto - inss - irrf, 2)
+    doc = await _save_holerite(user, data.employee_id, f"Férias ({data.days}d)", "ferias", bruto, inss, irrf,
+                               [{"label": f"Férias {data.days} dias", "type": "provento", "value": base},
+                                {"label": "1/3 constitucional", "type": "provento", "value": terco}], net)
+    return {"message": "Férias calculadas", "holerite": doc}
+
+
+class ContractInput(BaseModel):
+    employee_id: str
+    salary: float
+    role: str = ""
+
+
+def build_contract(company_name, emp, salary, role, ctype):
+    role = role or emp.get("position", "Colaborador")
+    today = datetime.now(timezone.utc).strftime("%d/%m/%Y")
+    header = "CONTRATO DE TRABALHO (CLT)" if ctype == "CLT" else "CONTRATO DE PRESTAÇÃO DE SERVIÇOS (PJ)"
+    party = "EMPREGADO" if ctype == "CLT" else "CONTRATADO (PJ)"
+    body = f"""{header}
+
+CONTRATANTE: {company_name}
+{party}: {emp.get('name')} — {emp.get('email')}
+
+Cargo/Função: {role}
+Tipo de contrato: {ctype}
+Remuneração: R$ {salary:,.2f}
+Data: {today}
+
+CLÁUSULA 1ª — O presente contrato tem por objeto a {'prestação de serviços autônomos' if ctype=='PJ' else 'contratação sob o regime da CLT'} na função de {role}.
+CLÁUSULA 2ª — A remuneração {'mensal' if ctype=='CLT' else 'pelos serviços'} será de R$ {salary:,.2f}.
+CLÁUSULA 3ª — {'O período de experiência e demais condições seguem a legislação trabalhista vigente.' if ctype=='CLT' else 'Não há vínculo empregatício, nos termos da legislação aplicável a contratos PJ.'}
+CLÁUSULA 4ª — As partes elegem o foro da comarca da sede da CONTRATANTE.
+
+Ao assinar eletronicamente, as partes declaram concordância com todos os termos acima."""
+    return header, body
+
+
+@api_router.post("/company/contracts")
+async def create_contract(data: ContractInput, user: dict = Depends(require_role("company"))):
+    emp = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
+    if not emp:
+        raise HTTPException(404, "Funcionário não encontrado")
+    ctype = emp.get("contract_type", "CLT")
+    title, body = build_contract(user["name"], emp, data.salary, data.role, ctype)
+    doc = {"id": str(uuid.uuid4()), "company_id": user["id"], "employee_id": data.employee_id,
+           "employee_name": emp.get("name"), "title": title, "contract_type": ctype,
+           "salary": data.salary, "body": body, "status": "aguardando_assinatura",
+           "signature": None, "created_at": datetime.now(timezone.utc).isoformat()}
+    await db.contracts.insert_one(dict(doc))
+    doc.pop("_id", None)
+    return {"message": "Contrato gerado e enviado para assinatura", "contract": doc}
+
+
+@api_router.get("/company/contracts")
+async def company_contracts(user: dict = Depends(require_role("company"))):
+    recs = await db.contracts.find({"company_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(300)
+    return {"contracts": recs}
+
+
+@api_router.get("/contracts/me")
+async def my_contracts(user: dict = Depends(require_role("employee"))):
+    recs = await db.contracts.find({"employee_id": user["id"]}, {"_id": 0}).sort("created_at", -1).to_list(100)
+    return {"contracts": recs}
+
+
+@api_router.post("/contracts/{cid}/sign")
+async def sign_contract(cid: str, request: Request, user: dict = Depends(require_role("employee"))):
+    c = await db.contracts.find_one({"id": cid, "employee_id": user["id"]})
+    if not c:
+        raise HTTPException(404, "Contrato não encontrado")
+    if c.get("status") == "assinado":
+        raise HTTPException(400, "Contrato já assinado")
+    fwd = request.headers.get("x-forwarded-for", "")
+    ip = fwd.split(",")[0].strip() if fwd else (request.client.host if request.client else "")
+    signature = {"signed_by": user["name"], "email": user["email"], "ip": ip,
+                 "signed_at": datetime.now(timezone.utc).isoformat(),
+                 "hash": secrets.token_hex(16)}
+    await db.contracts.update_one({"id": cid}, {"$set": {"status": "assinado", "signature": signature}})
+    return {"message": "Contrato assinado eletronicamente", "signature": signature}
+
+
 # ================= PAYMENTS =================
 class CheckoutRequest(BaseModel):
     lookup_key: str
