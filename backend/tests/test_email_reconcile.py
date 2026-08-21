@@ -45,11 +45,11 @@ def main():
     rec = r.json()
     print("reconcile count", rec["count"], "divergences", rec["divergences"])
     row = next(x for x in rec["rows"] if x.get("matched"))
-    assert row["has_divergence"] == True, row
-    assert row["fields"]["irrf"]["ok"] == False and abs(row["fields"]["irrf"]["diff"] - 15.0) < 0.01, row["fields"]["irrf"]
-    assert row["fields"]["inss"]["ok"] == True, row["fields"]["inss"]
+    assert row["has_divergence"], row
+    assert not row["fields"]["irrf"]["ok"] and abs(row["fields"]["irrf"]["diff"] - 15.0) < 0.01, row["fields"]["irrf"]
+    assert row["fields"]["inss"]["ok"], row["fields"]["inss"]
     unmatched = next(x for x in rec["rows"] if not x.get("matched"))
-    assert unmatched["matched"] == False
+    assert not unmatched["matched"]
     print("reconcile divergence detection ok (IRRF +15, INSS ok, unmatched flagged)")
     print("\nALL EMAIL/RECONCILE TESTS PASSED")
 

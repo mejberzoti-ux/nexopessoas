@@ -183,7 +183,7 @@ class TestResumeImport:
                                    timeout=90)
         assert r.status_code == 200, r.text
         j = r.json()
-        assert j.get("needsReview") == True
+        assert j.get("needsReview")
         assert j.get("importId")
         ed = j.get("extractedData") or {}
         # AI should return SOMETHING useful for the primary fields.
@@ -254,7 +254,7 @@ class TestLinkedInPending:
     def test_config_disabled(self):
         r = requests.get(f"{API}/auth/linkedin/config", timeout=10)
         assert r.status_code == 200, r.text
-        assert r.json().get("enabled") == False
+        assert not r.json().get("enabled")
 
     def test_url_requires_credentials(self, candidate_session):
         r = candidate_session.get(f"{API}/auth/linkedin/url", timeout=10)

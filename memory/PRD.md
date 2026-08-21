@@ -85,6 +85,14 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - **Regressão pega e corrigida pelo testing agent**: decorator `@api_router.post("/stripe/webhook")` havia ficado no helper extraído → webhook 422. Corrigido (agora 400 "Invalid signature"). pytest `test_refactor_regression.py` 12/12; frontend 100% dos fluxos verificados; compila sem warnings.
 - Sugestões não-bloqueantes do review (não solicitadas pelo usuário): dividir `server.py` (2860 linhas) e `CompanyModule.jsx` (1223 linhas) em múltiplos arquivos por aba — pendente/opcional.
 
+### 2026-06 — Relatório de Qualidade (rodada 3) — itens legítimos aplicados
+- **Segurança**: `provision_stripe.py` **deletado** (script de bootstrap descartável, sem referências; chaves já estão no .env). Remove o alerta de "hardcoded secret" de vez.
+- **Comparações booleanas nos testes**: `== True`/`== False` → avaliação direta (`assert x` / `assert not x`) em 4 arquivos de teste (14 ocorrências). Testes passam (23 no total: refactor 12, reconcile/cors 11).
+- **NÃO alterados (conselho do relatório está incorreto)**: `is None`/`is False` no `server.py` são o idioma correto de comparação com singletons (PEP8 recomenda `is None`). Mudar para `==` seria uma regressão de estilo.
+- **Contradição do scanner**: a rodada anterior pediu `is True`→`== True`; esta pediu o oposto (`== True`→direto). Apliquei a forma canônica (avaliação direta), que é estável.
+- **Hook deps (42, "adicione `api` às deps")**: o linter oficial do React (CRA `react-hooks/exhaustive-deps`) reporta **0 warnings**. O scanner quer imports estáveis de módulo (`api`) nas deps, o que o time do React desaconselha. Não é bug — não aplicado.
+- **Complexidade / TypeScript**: NotificationBell/ResumeTab/JobsTab e helpers de `company_analytics`/`reconcile_payroll` já foram extraídos (rodadas anteriores); componentes orquestradores mantêm complexidade inerente. Migração `.jsx`→`.tsx` e cobertura de type hints é reescrita ampla, fora de escopo sem pedido explícito.
+
 ## Backlog priorizado
 ### 2026-06 — Importação de currículo + LinkedIn + regra de salário + preferências/push do ponto + ícone adaptativo
 - **Importação de currículo (PDF) com IA + revisão**: `POST /resume/import-pdf` (base64, valida assinatura %PDF, ≤5MB, rate-limit 10/h) extrai texto (pypdf) e estrutura via `ai_json` (Claude). Retorna `extractedData` + `needsReview`; UI (`CandidateModule` card "Preencher automaticamente") pré-preenche o formulário para o candidato revisar e salvar. `POST /resume/import/{id}/confirm`, `DELETE /resume/import/{id}` (LGPD), coleção `resume_imports` (auditoria). LinkedIn PDF export reusa o mesmo fluxo (source=linkedin_pdf).
