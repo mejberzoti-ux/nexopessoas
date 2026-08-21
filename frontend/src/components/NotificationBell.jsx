@@ -20,6 +20,66 @@ const timeAgo = (iso) => {
   return `${Math.floor(s / 86400)} d`;
 };
 
+const PREF_LABELS = [["holerite", "Holerite / folha"], ["contrato", "Contratos"], ["ponto", "Ponto"]];
+
+function NotificationItem({ n, onRead }) {
+  return (
+    <button
+      data-testid={`notif-item-${n.id}`}
+      onClick={() => onRead(n.id)}
+      className={`w-full text-left px-4 py-3 border-b border-slate-50 hover:bg-slate-50 transition-colors ${n.read ? "opacity-70" : ""}`}
+    >
+      <div className="flex items-start gap-2">
+        {!n.read && <span className="mt-1.5 h-2 w-2 rounded-full bg-[#E9826E] shrink-0" />}
+        <div>
+          <p className="text-sm font-semibold text-[#173B67]">{n.title}</p>
+          <p className="text-xs text-[#667085] mt-0.5">{n.body}</p>
+          <p className="text-[10px] text-[#98a2b3] mt-1">{timeAgo(n.created_at)}</p>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+function NotificationPrefs({ prefs, onToggle }) {
+  return (
+    <div data-testid="notif-prefs" className="px-4 py-3 border-b border-slate-100 bg-slate-50/60">
+      <p className="text-xs font-semibold text-[#667085] mb-2">Quais avisos você quer receber</p>
+      {!prefs && <Loader2 className="h-4 w-4 animate-spin text-[#667085]" />}
+      {prefs && PREF_LABELS.map(([k, label]) => (
+        <label key={k} data-testid={`pref-${k}`} className="flex items-center justify-between py-1.5 cursor-pointer">
+          <span className="text-sm text-[#263238]">{label}</span>
+          <button
+            type="button"
+            data-testid={`pref-toggle-${k}`}
+            onClick={() => onToggle(k)}
+            className={`relative h-5 w-9 rounded-full transition-colors ${prefs[k] ? "bg-[#20B486]" : "bg-slate-300"}`}
+          >
+            <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${prefs[k] ? "left-[18px]" : "left-0.5"}`} />
+          </button>
+        </label>
+      ))}
+    </div>
+  );
+}
+
+function PushBanner({ pushState, onEnable }) {
+  if (pushState === "on") {
+    return (
+      <div className="flex items-center gap-2 px-4 py-2 bg-[#20B486]/10 text-[#20B486] text-xs font-semibold">
+        <Check className="h-3.5 w-3.5" /> Notificações ativas neste dispositivo
+      </div>
+    );
+  }
+  if (pushState === "unavailable") return null;
+  return (
+    <button data-testid="notif-enable-push" onClick={onEnable} disabled={pushState === "subscribing"} className="w-full flex items-center gap-2 px-4 py-2.5 bg-[#173B67]/5 text-[#173B67] text-xs font-semibold hover:bg-[#173B67]/10 disabled:opacity-60">
+      {pushState === "subscribing" ? <Loader2 className="h-4 w-4 animate-spin" /> : <BellRing className="h-4 w-4 text-[#20B486]" />}
+      Ativar notificações neste dispositivo
+    </button>
+  );
+}
+
 export default function NotificationBell() {
   const [open, setOpen] = useState(false);
   const [items, setItems] = useState([]);
@@ -148,60 +208,13 @@ export default function NotificationBell() {
             </div>
           </div>
 
-          {showPrefs && (
-            <div data-testid="notif-prefs" className="px-4 py-3 border-b border-slate-100 bg-slate-50/60">
-              <p className="text-xs font-semibold text-[#667085] mb-2">Quais avisos você quer receber</p>
-              {prefs ? (
-                [["holerite", "Holerite / folha"], ["contrato", "Contratos"], ["ponto", "Ponto"]].map(([k, label]) => (
-                  <label key={k} data-testid={`pref-${k}`} className="flex items-center justify-between py-1.5 cursor-pointer">
-                    <span className="text-sm text-[#263238]">{label}</span>
-                    <button
-                      type="button"
-                      data-testid={`pref-toggle-${k}`}
-                      onClick={() => togglePref(k)}
-                      className={`relative h-5 w-9 rounded-full transition-colors ${prefs[k] ? "bg-[#20B486]" : "bg-slate-300"}`}
-                    >
-                      <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white transition-all ${prefs[k] ? "left-[18px]" : "left-0.5"}`} />
-                    </button>
-                  </label>
-                ))
-              ) : (
-                <Loader2 className="h-4 w-4 animate-spin text-[#667085]" />
-              )}
-            </div>
-          )}
+          {showPrefs && <NotificationPrefs prefs={prefs} onToggle={togglePref} />}
 
-          {pushState !== "on" && pushState !== "unavailable" && (
-            <button data-testid="notif-enable-push" onClick={enablePush} disabled={pushState === "subscribing"} className="w-full flex items-center gap-2 px-4 py-2.5 bg-[#173B67]/5 text-[#173B67] text-xs font-semibold hover:bg-[#173B67]/10 disabled:opacity-60">
-              {pushState === "subscribing" ? <Loader2 className="h-4 w-4 animate-spin" /> : <BellRing className="h-4 w-4 text-[#20B486]" />}
-              Ativar notificações neste dispositivo
-            </button>
-          )}
-          {pushState === "on" && (
-            <div className="flex items-center gap-2 px-4 py-2 bg-[#20B486]/10 text-[#20B486] text-xs font-semibold">
-              <Check className="h-3.5 w-3.5" /> Notificações ativas neste dispositivo
-            </div>
-          )}
+          <PushBanner pushState={pushState} onEnable={enablePush} />
 
           <div className="max-h-[360px] overflow-y-auto">
             {items.length === 0 && <p className="px-4 py-8 text-center text-sm text-[#667085]">Nenhuma notificação ainda.</p>}
-            {items.map((n) => (
-              <button
-                key={n.id}
-                data-testid={`notif-item-${n.id}`}
-                onClick={() => markRead(n.id)}
-                className={`w-full text-left px-4 py-3 border-b border-slate-50 hover:bg-slate-50 transition-colors ${n.read ? "opacity-70" : ""}`}
-              >
-                <div className="flex items-start gap-2">
-                  {!n.read && <span className="mt-1.5 h-2 w-2 rounded-full bg-[#E9826E] shrink-0" />}
-                  <div className={n.read ? "" : "-ml-0"}>
-                    <p className="text-sm font-semibold text-[#173B67]">{n.title}</p>
-                    <p className="text-xs text-[#667085] mt-0.5">{n.body}</p>
-                    <p className="text-[10px] text-[#98a2b3] mt-1">{timeAgo(n.created_at)}</p>
-                  </div>
-                </div>
-              </button>
-            ))}
+            {items.map((n) => <NotificationItem key={n.id} n={n} onRead={markRead} />)}
           </div>
         </div>
       )}

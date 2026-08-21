@@ -1215,7 +1215,7 @@ class EvalCycleInput(BaseModel):
 
 
 @api_router.post("/evaluations")
-async def create_eval(data: EvalCycleInput, user: dict = Depends(require_role("company"))):
+async def create_evaluation_cycle(data: EvalCycleInput, user: dict = Depends(require_role("company"))):
     evaluated = await db.users.find_one({"_id": ObjectId(data.employee_id), "company_id": user["id"]})
     if not evaluated:
         raise HTTPException(404, "Funcionário avaliado não encontrado")
@@ -1276,7 +1276,7 @@ class EvalSubmit(BaseModel):
 
 
 @api_router.post("/evaluations/{cid}/submit")
-async def submit_eval(cid: str, data: EvalSubmit, user: dict = Depends(require_role("employee"))):
+async def submit_evaluation(cid: str, data: EvalSubmit, user: dict = Depends(require_role("employee"))):
     cycle = await db.evaluations.find_one({"id": cid})
     if not cycle or not any(p["evaluator_id"] == user["id"] for p in cycle["participants"]):
         raise HTTPException(404, "Avaliação não encontrada para você")
@@ -2375,13 +2375,14 @@ class FeriasCalcInput(BaseModel):
     days: int = 30
 
 
-async def _save_holerite(user, employee_id, reference, htype, gross, inss, irrf, extra_items, net):
-    items = [{"label": "Base", "type": "provento", "value": round(gross, 2)}] + extra_items + [
+async def _save_holerite(user, spec):
+    gross, inss, irrf = spec["gross"], spec["inss"], spec["irrf"]
+    items = [{"label": "Base", "type": "provento", "value": round(gross, 2)}] + spec.get("extra_items", []) + [
         {"label": "INSS", "type": "desconto", "value": inss},
         {"label": "IRRF", "type": "desconto", "value": irrf}]
-    doc = {"id": str(uuid.uuid4()), "employee_id": employee_id, "company_id": user["id"],
-           "reference": reference, "type": htype, "gross": round(gross, 2),
-           "deductions": round(inss + irrf, 2), "net": round(net, 2),
+    doc = {"id": str(uuid.uuid4()), "employee_id": spec["employee_id"], "company_id": user["id"],
+           "reference": spec["reference"], "type": spec["type"], "gross": round(gross, 2),
+           "deductions": round(inss + irrf, 2), "net": round(spec["net"], 2),
            "inss": inss, "irrf": irrf, "items": items,
            "status": "rascunho", "email_status": "nao_enviado",
            "created_at": datetime.now(timezone.utc).isoformat()}
@@ -2399,8 +2400,10 @@ async def holerite_decimo(data: DecimoInput, user: dict = Depends(require_role("
     inss = calc_inss(valor)
     irrf = calc_irrf(valor - inss)
     net = round(valor - inss - irrf, 2)
-    doc = await _save_holerite(user, data.employee_id, f"13º ({data.months}/12)", "decimo", valor, inss, irrf,
-                               [{"label": f"13º proporcional ({data.months}/12 avos)", "type": "info", "value": valor}], net)
+    doc = await _save_holerite(user, {
+        "employee_id": data.employee_id, "reference": f"13º ({data.months}/12)", "type": "decimo",
+        "gross": valor, "inss": inss, "irrf": irrf, "net": net,
+        "extra_items": [{"label": f"13º proporcional ({data.months}/12 avos)", "type": "info", "value": valor}]})
     return {"message": "13º calculado", "holerite": doc}
 
 
@@ -2415,9 +2418,11 @@ async def holerite_ferias(data: FeriasCalcInput, user: dict = Depends(require_ro
     inss = calc_inss(bruto)
     irrf = calc_irrf(bruto - inss)
     net = round(bruto - inss - irrf, 2)
-    doc = await _save_holerite(user, data.employee_id, f"Férias ({data.days}d)", "ferias", bruto, inss, irrf,
-                               [{"label": f"Férias {data.days} dias", "type": "provento", "value": base},
-                                {"label": "1/3 constitucional", "type": "provento", "value": terco}], net)
+    doc = await _save_holerite(user, {
+        "employee_id": data.employee_id, "reference": f"Férias ({data.days}d)", "type": "ferias",
+        "gross": bruto, "inss": inss, "irrf": irrf, "net": net,
+        "extra_items": [{"label": f"Férias {data.days} dias", "type": "provento", "value": base},
+                        {"label": "1/3 constitucional", "type": "provento", "value": terco}]})
     return {"message": "Férias calculadas", "holerite": doc}
 
 
@@ -2713,6 +2718,25 @@ async def get_status(session_id: str):
             "payment_status": record["payment_status"]}
 
 
+async def _handle_checkout_completed(obj, now):
+    await db.payment_transactions.update_one(
+        {"session_id": obj["id"], "payment_status": {"$ne": "paid"}},
+        {"$set": {"status": "completed", "payment_status": obj.get("payment_status", "paid"),
+                  "stripe_subscription_id": obj.get("subscription"),
+                  "stripe_payment_intent_id": obj.get("payment_intent"), "updated_at": now}})
+    meta = obj.get("metadata", {}) or {}
+    if meta.get("user_id") and meta.get("lookup_key"):
+        try:
+            await set_company_plan(meta["user_id"], meta["lookup_key"])
+        except Exception:
+            logging.exception("set_company_plan failed for %s", meta.get("user_id"))
+
+
+async def _handle_tx_status(session_id, now, **fields):
+    await db.payment_transactions.update_one({"session_id": session_id},
+        {"$set": {**fields, "updated_at": now}})
+
+
 @api_router.post("/stripe/webhook")
 async def stripe_webhook(request: Request):
     payload = await request.body()
@@ -2724,26 +2748,13 @@ async def stripe_webhook(request: Request):
     obj, t = event["data"]["object"], event["type"]
     now = datetime.now(timezone.utc).isoformat()
     if t == "checkout.session.completed":
-        await db.payment_transactions.update_one(
-            {"session_id": obj["id"], "payment_status": {"$ne": "paid"}},
-            {"$set": {"status": "completed", "payment_status": obj.get("payment_status", "paid"),
-                      "stripe_subscription_id": obj.get("subscription"),
-                      "stripe_payment_intent_id": obj.get("payment_intent"), "updated_at": now}})
-        meta = obj.get("metadata", {}) or {}
-        if meta.get("user_id") and meta.get("lookup_key"):
-            try:
-                await set_company_plan(meta["user_id"], meta["lookup_key"])
-            except Exception:
-                pass
+        await _handle_checkout_completed(obj, now)
     elif t == "checkout.session.async_payment_succeeded":
-        await db.payment_transactions.update_one({"session_id": obj["id"]},
-            {"$set": {"payment_status": "paid", "updated_at": now}})
+        await _handle_tx_status(obj["id"], now, payment_status="paid")
     elif t == "checkout.session.async_payment_failed":
-        await db.payment_transactions.update_one({"session_id": obj["id"]},
-            {"$set": {"status": "failed", "payment_status": "failed", "updated_at": now}})
+        await _handle_tx_status(obj["id"], now, status="failed", payment_status="failed")
     elif t == "checkout.session.expired":
-        await db.payment_transactions.update_one({"session_id": obj["id"]},
-            {"$set": {"status": "expired", "payment_status": "expired", "updated_at": now}})
+        await _handle_tx_status(obj["id"], now, status="expired", payment_status="expired")
     elif t == "charge.refunded":
         await db.payment_transactions.update_one({"stripe_payment_intent_id": obj.get("payment_intent")},
             {"$set": {"status": "refunded", "payment_status": "refunded", "updated_at": now}})

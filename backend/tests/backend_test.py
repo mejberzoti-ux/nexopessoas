@@ -63,8 +63,8 @@ class TestAuth:
         r = requests.get(f"{API}/auth/providers", timeout=10)
         assert r.status_code == 200
         providers = {p["id"]: p for p in r.json()["providers"]}
-        assert providers["google"]["enabled"] is False
-        assert providers["linkedin"]["enabled"] is False
+        assert providers["google"]["enabled"] == False
+        assert providers["linkedin"]["enabled"] == False
 
     def test_register_and_me_and_logout(self):
         s = new_session()
@@ -198,7 +198,7 @@ class TestJobsAndAI:
     def test_f_candidate_jobs_applied_flag(self):
         jobs = self.cand.get(f"{API}/jobs", timeout=10).json()["jobs"]
         target = next((j for j in jobs if j["id"] == self.job_id), None)
-        assert target and target["applied"] is True
+        assert target and target["applied"] == True
 
     def test_g_company_sees_applicants(self):
         r = self.company.get(f"{API}/jobs/{self.job_id}/applicants", timeout=10)
@@ -315,7 +315,7 @@ class TestEmployeeFlow:
         like = self.emp_sess.post(f"{API}/feed/{post['id']}/like", timeout=10).json()
         assert like["liked"] and like["like_count"] == 1
         like2 = self.emp_sess.post(f"{API}/feed/{post['id']}/like", timeout=10).json()
-        assert like2["liked"] is False and like2["like_count"] == 0
+        assert like2["liked"] == False and like2["like_count"] == 0
         cm = self.emp_sess.post(f"{API}/feed/{post['id']}/comment",
                                 json={"text": "parabéns!"}, timeout=10).json()
         assert cm["comment"]["text"] == "parabéns!"

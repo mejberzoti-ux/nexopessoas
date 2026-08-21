@@ -1,0 +1,48 @@
+{
+  "summary": "Iteration 5 refactor regression — backend pytest 11/12 passed. UI refactor fully verified: JobsTab (JobForm/JobCard/AISuggestionsPanel/ApplicantsPanel) publishes vaga + renders applicants panel + inline ASO form; ResumeTab (ResumeImportCard + ResumeForm) shows the 3 import affordances and saves resume with PUT /api/resume/me 200; NotificationBell (NotificationItem/NotificationPrefs/PushBanner) opens panel, loads 3 prefs (holerite/contrato/ponto), toggle PUT /api/notifications/preferences 200, mark-all POST works; EmployeeModule holeriteTypeLabel renders '13º Salário' / 'Férias' / 'Holerite' correctly; statusColor/statusBg render for contract 'aguardando assinatura'. Backend refactored functions confirmed: create_evaluation_cycle 200, submit_evaluation 200, _save_holerite(dict) via holerite/decimo (net R$4.142,83 ✓) and holerite/ferias (net math consistent). Payments checkout à vista returns 200 with real Stripe checkout_url. CRITICAL: 1 refactor regression found — @api_router.post('/stripe/webhook') decorator was misplaced on the internal helper _handle_checkout_completed(obj, now) at server.py:2721 instead of on the real stripe_webhook(request) at server.py:2741. Effect: POST /api/stripe/webhook returns 422 'obj/now Field required' for every request, so no Stripe webhook event is ever processed and plan activation via webhook is broken.",
+  "ai_feature_verdicts": [
+    "not-in-scope-this-iteration - AI features (Emergent LLM GPT-5.4 for /jobs/{id}/ai-suggest and /resume/import-pdf) were not exercised this run because this iteration is a code-quality refactor with no changes to AI code paths, and prior iterations already validated real AI output (iteration_4 resume-pdf-extract pass). Skills loaded: ai-testing-core."
+  ],
+  "backend_issues": {
+    "critical": [
+      {
+        "endpoint": "POST /api/stripe/webhook",
+        "issue": "Refactor regression: @api_router.post('/stripe/webhook') decorator was left on the internal helper _handle_checkout_completed(obj, now) (server.py:2721) instead of on the real handler stripe_webhook(request: Request) (server.py:2741). Any incoming Stripe event returns 422 {'detail':[{'loc':['query','obj'],'msg':'Field required'},{'loc':['query','now'],'msg':'Field required'}]} and NO signature verification / plan activation runs. Verified live: curl -X POST /api/stripe/webhook -d '{}' -> 422.",
+        "priority": "CRITICAL"
+      }
+    ],
+    "minor": []
+  },
+  "frontend_issues": {
+    "ui_bugs": [],
+    "integration_issues": [],
+    "design_issues": []
+  },
+  "test_report_links": [
+    "/app/backend/tests/test_refactor_regression.py",
+    "/app/test_reports/pytest/test_refactor_regression.xml"
+  ],
+  "action_items": [
+    "server.py: MOVE the '@api_router.post(\"/stripe/webhook\")' decorator from line 2721 (currently on _handle_checkout_completed) to line 2741 (on stripe_webhook). The internal helpers _handle_checkout_completed and _handle_tx_status must NOT be exposed as routes. After the fix, POST /api/stripe/webhook with any body should return 400 'Invalid signature' (the correct behaviour) rather than 422."
+  ],
+  "critical_code_review_comments": [
+    "server.py is now 2860 lines (grew from 2618 in iter_4) — still well over the 700-line threshold. Refactor left the file in a single module.",
+    "CompanyModule.jsx is 1223 lines — even after extracting JobsTab subcomponents (JobForm/JobCard/AISuggestionsPanel/ApplicantsPanel/ASOScheduleForm) and ASOAdminTab, the file still hosts 9 tabs (JobsTab, PoolTab, EmployeesTab, ManagementTab, DevelopmentTab, BenefitsTab, AtestadosTab, ASOAdminTab + shell). Consider moving each tab into its own file under src/pages/company/.",
+    "The stripe webhook decorator misplacement is a strong signal to add at least a minimal end-to-end test for POST /api/stripe/webhook in the repo (a 400-on-empty-body smoke test would have caught this). The new /app/backend/tests/test_refactor_regression.py::test_stripe_webhook_route_processes_body now serves as that guard.",
+    "lib/status.js is well-factored (Sets for POSITIVE/NEGATIVE/INFO, single source of truth), but statusBg concatenates '20' hex-alpha assuming statusColor returns a 6-hex color — currently true. If a future color is added as 'rgb(...)' the alpha suffix will silently break; consider using color-mix() or a Tailwind opacity util.",
+    "NotificationBell useEffect that reads pushManager subscription runs once but 'push' state is only ever 'idle'|'on'|'unavailable'|'subscribing'. If the SW registration is deferred (installing), getSubscription() may return null and the UI will show the enable-push banner even though a subscription is actually being registered on another tab. Not blocking."
+  ],
+  "updated_files": [
+    "/app/backend/tests/test_refactor_regression.py"
+  ],
+  "success_rate": {
+    "backend": "91.7% (11/12 pytest passed — 1 fail is the confirmed stripe_webhook decorator regression)",
+    "frontend": "100% of refactored UI flows verified (JobsTab publish + applicants panel + inline ASO form; ResumeTab import card + form save; NotificationBell open/prefs/toggle/mark-all; ASOAdminTab list + actions; EmployeeModule holeriteTypeLabel + statusColor; Pricing à vista -> Stripe checkout 200)"
+  },
+  "test_credentials": "demo_empresa@nexo.com / Demo@123 (company, plan avancado, working). demo_func@nexo.com / Demo@123 (employee, working). visual_aso@teste.com / Teste@123 (candidate, working). Admin admin@nexopessoas.com / Nexo@2026 (not used this run).",
+  "seed_data_creation": "One 'QA Refactor Vaga' job created under demo_empresa. Two QA evaluation cycles created (title 'QA Refactor 360' and 'QA Self-eval'). Notification preferences of demo_func toggled and restored. Two holerite drafts (13º + Férias, R$5000) generated for demo_func during pytest — visible in Holerite tab. No production data touched.",
+  "retest_needed": true,
+  "should_main_agent_self_test": false,
+  "context_for_next_testing_agent": "After main agent fixes the stripe webhook decorator: re-run `REACT_APP_BACKEND_URL=$(grep REACT_APP_BACKEND_URL /app/frontend/.env | cut -d= -f2) python -m pytest /app/backend/tests/test_refactor_regression.py -v --tb=short` and expect 12/12 pass. Employee TAB labels are singular: 'Holerite' and 'Atestado' (NOT 'Holerites'/'Atestados'); Company tab labels use different casing (getByRole 'Exames ASO' works). The candidate visual_aso@teste.com has NO exams visible in ExamesTab because that candidate's ASO is already 'realizado' — the tab only lists agendados. Toast overlay in Sonner covers the top-right (~notification bell); wait ~2.5s or remove '[data-sonner-toast]' via evaluate() before clicking notif-bell. Payments checkout for 'anual_avancado_avista'/'bianual_avancado_avista' returns real https://checkout.stripe.com URLs — clicking the 'Pagar à vista' button triggers browser navigation, so use page.expect_response to capture the JSON before navigation, or you'll get a Protocol error trying to read the body after redirect.",
+  "rca_of_the_issue": "During the stripe_webhook refactor the developer extracted two internal helper functions above the main webhook function: _handle_checkout_completed(obj, now) and _handle_tx_status(session_id, now, **fields). The '@api_router.post(\"/stripe/webhook\")' decorator that USED to sit on stripe_webhook was left attached to the FIRST function that appeared below it, which after the refactor is _handle_checkout_completed. FastAPI happily registered a route with signature (obj, now) — since neither has a type hint that FastAPI recognizes as a body/dependency, they became required query parameters, hence the 422 with 'loc: query'. The real stripe_webhook function (with `request: Request`) is now completely unrouted. Reproduction: `curl -s -X POST -H 'Content-Type: application/json' https://recruit-ai-109.preview.emergentagent.com/api/stripe/webhook -d '{}'` returns 422. Mitigation: move the '@api_router.post(\"/stripe/webhook\")' decorator to sit directly above `async def stripe_webhook(request: Request)` at server.py:2741. Also add a smoke test that asserts POST /stripe/webhook with a random body returns 400 (invalid signature) — already added in test_refactor_regression.py::test_stripe_webhook_route_processes_body."
+}

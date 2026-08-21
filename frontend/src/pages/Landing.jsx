@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   Zap, Menu, X, ArrowRight, ScanFace, MapPin, TrendingDown, Cake, Trophy, Star,
@@ -160,11 +160,11 @@ const SHOWCASE = [
 function ScreenShowcase() {
   const [i, setI] = useState(0);
   const timer = useRef(null);
-  const start = () => {
+  const start = useCallback(() => {
     clearInterval(timer.current);
     timer.current = setInterval(() => setI((p) => (p + 1) % SHOWCASE.length), 3800);
-  };
-  useEffect(() => { start(); return () => clearInterval(timer.current); }, []);
+  }, []);
+  useEffect(() => { start(); return () => clearInterval(timer.current); }, [start]);
   const go = (n) => { setI(n); start(); };
   const cur = SHOWCASE[i];
   return (

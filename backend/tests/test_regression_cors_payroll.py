@@ -211,12 +211,12 @@ class TestPayrollReconcile:
         assert rec["count"] == 2, rec
         assert rec["divergences"] >= 1, rec
         matched = next(x for x in rec["rows"] if x.get("matched"))
-        assert matched["has_divergence"] is True, matched
-        assert matched["fields"]["irrf"]["ok"] is False
+        assert matched["has_divergence"] == True, matched
+        assert matched["fields"]["irrf"]["ok"] == False
         assert abs(matched["fields"]["irrf"]["diff"] - 15.0) < 0.01, matched["fields"]["irrf"]
-        assert matched["fields"]["inss"]["ok"] is True, matched["fields"]["inss"]
+        assert matched["fields"]["inss"]["ok"] == True, matched["fields"]["inss"]
         unmatched = next(x for x in rec["rows"] if not x.get("matched"))
-        assert unmatched["matched"] is False
+        assert unmatched["matched"] == False
 
 
 # ------------------------------ Contracts ------------------------------

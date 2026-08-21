@@ -1,5 +1,6 @@
 import { useEffect, useState, useCallback } from "react";
 import { api, brl, fileToBase64, downloadFile } from "@/lib/api";
+import { statusColor, statusBg, holeriteTypeLabel } from "@/lib/status";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
 import CameraCapture from "@/components/CameraCapture";
@@ -48,7 +49,7 @@ function FeriasTab() {
           {vacs.map((v) => (
             <div key={v.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
               <span>{v.start_date} → {v.end_date} ({v.days} dias)</span>
-              <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: v.status === "aprovado" ? "#20B48620" : v.status === "rejeitado" ? "#E9826E20" : "#7257C720", color: v.status === "aprovado" ? "#20B486" : v.status === "rejeitado" ? "#E9826E" : "#7257C7" }}>{v.status}</span>
+              <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: statusBg(v.status), color: statusColor(v.status) }}>{v.status}</span>
             </div>
           ))}
         </div>
@@ -71,6 +72,11 @@ function EmpDevTab() {
     api.get("/contracts/me").then((r) => setContracts(r.data.contracts));
   }, []);
   useEffect(() => { load(); }, [load]);
+
+  const empContractLabel = (c) => {
+    if (c.status === "assinado") return "assinado";
+    return c.certified ? "assinatura certificada" : "aguardando assinatura";
+  };
 
   const signContract = async (id) => {
     try {
@@ -168,7 +174,7 @@ function EmpDevTab() {
             <div key={c.id} className="rounded-xl border border-slate-200 p-3">
               <div className="flex items-center justify-between">
                 <span className="font-semibold text-[#173B67] text-sm">{c.title}</span>
-                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: c.status === "assinado" ? "#20B48620" : "#7257C720", color: c.status === "assinado" ? "#20B486" : "#7257C7" }}>{c.status === "assinado" ? "assinado" : (c.certified ? "assinatura certificada" : "aguardando assinatura")}</span>
+                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: c.status === "assinado" ? "#20B48620" : "#7257C720", color: c.status === "assinado" ? "#20B486" : "#7257C7" }}>{empContractLabel(c)}</span>
               </div>
               <pre className="mt-2 text-xs text-[#263238] whitespace-pre-wrap font-sans bg-slate-50 rounded-lg p-3 max-h-40 overflow-auto">{c.body}</pre>
               {c.status === "assinado" ? (
@@ -374,7 +380,7 @@ function HoleriteTab() {
       {hols.map((h) => (
         <Card key={h.id}>
           <div className="flex items-center justify-between">
-            <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><FileText className="h-5 w-5" /> {h.type === "decimo" ? "13º Salário" : h.type === "ferias" ? "Férias" : "Holerite"} {h.reference}</h3>
+            <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><FileText className="h-5 w-5" /> {holeriteTypeLabel(h.type)} {h.reference}</h3>
             <span className="font-display font-extrabold text-[#20B486]">{brl(h.net)}</span>
           </div>
           <div className="mt-2 grid grid-cols-3 text-sm">
@@ -473,8 +479,8 @@ function AtestadoTab() {
             <div key={a.id} className="flex items-center justify-between rounded-xl border border-slate-200 px-3 py-2 text-sm">
               <span>{a.start_date || "?"} → {a.end_date || "?"} · {a.reason || (a.ai_analysis?.days ? `${a.ai_analysis.days} dia(s)` : "")}</span>
               <span className="text-xs rounded-full px-2 py-0.5 font-semibold"
-                style={{ backgroundColor: a.status === "abonado" ? "#20B48620" : a.status === "rejeitado" ? "#E9826E20" : "#7257C720",
-                         color: a.status === "abonado" ? "#20B486" : a.status === "rejeitado" ? "#E9826E" : "#7257C7" }}>
+                style={{ backgroundColor: statusBg(a.status),
+                         color: statusColor(a.status) }}>
                 {a.status}{a.abono_hours ? ` · ${a.abono_hours}h` : ""}
               </span>
             </div>

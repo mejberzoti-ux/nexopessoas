@@ -2,7 +2,7 @@ import os, json, urllib.request
 import stripe
 
 base = os.environ["INTEGRATION_PROXY_URL"]
-job_id = "baefb69c-22e7-4fad-bd1d-6018b1cb6e96"
+job_id = os.environ["STRIPE_PROVISION_JOB_ID"]
 key = os.environ["EMERGENT_LLM_KEY"]
 
 req = urllib.request.Request(

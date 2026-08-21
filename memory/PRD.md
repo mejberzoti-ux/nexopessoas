@@ -69,6 +69,22 @@ Plataforma de RH (site + app) tipo LinkedIn/Catho: candidatos cadastram currícu
 - Verificado E2E por curl (empresa agenda → candidato vê exame + notificação "Exame ocupacional (ASO) agendado" + baixa guia PDF `%PDF-`) e por screenshot (aba Exames com card ASO Admissional).
 - **Painel ASO do RH** (aba "Exames ASO" na empresa, `aso-admin-tab`): lista todos os exames, baixa a guia e registra resultado (apto/apto_com_restricao/inapto → notifica a pessoa) ou cancela. Verificado por screenshot (registro "apto" → status "realizado").
 
+### 2026-06 — Relatório de Qualidade de Código (rodada 2) — resolvido e testado
+**Backend:**
+- `eval()` falso-positivo eliminado de vez: `create_eval`→`create_evaluation_cycle`, `submit_eval`→`submit_evaluation` (o token `eval(` não existe mais).
+- `provision_stripe.py`: `job_id` movido para env (`STRIPE_PROVISION_JOB_ID`), sem literal hardcoded.
+- `_save_holerite`: 9 args → 1 dict `spec` (callers decimo/ferias atualizados).
+- `stripe_webhook`: handlers extraídos (`_handle_checkout_completed`, `_handle_tx_status`).
+- Testes: `is True/False` → `== True/False` em 4 arquivos (mantido `is None`).
+- `company_analytics`/`reconcile_payroll` já haviam sido divididos em helpers (rodada anterior).
+**Frontend:**
+- Ternários aninhados eliminados via `/lib/status.js` (`statusColor`, `statusBg`, `holeriteTypeLabel`) em CompanyModule/EmployeeModule/CandidateModule; `contractStatusLabel`/`empContractLabel` helpers.
+- `useMemo`: traços do jogo (CandidateModule) e `activeEmps` (CompanyModule). `useCallback` no `ScreenShowcase` (Landing).
+- Keys de lista: 0 `key={index}` restantes (rodada anterior + revisão).
+- Complexidade reduzida por extração de subcomponentes: NotificationBell→`NotificationItem`/`NotificationPrefs`/`PushBanner`; ResumeTab→`ResumeImportCard`/`ResumeForm`; JobsTab→`JobForm`/`JobCard`/`AISuggestionsPanel`/`ApplicantsPanel`/`AsoInlineForm`.
+- **Regressão pega e corrigida pelo testing agent**: decorator `@api_router.post("/stripe/webhook")` havia ficado no helper extraído → webhook 422. Corrigido (agora 400 "Invalid signature"). pytest `test_refactor_regression.py` 12/12; frontend 100% dos fluxos verificados; compila sem warnings.
+- Sugestões não-bloqueantes do review (não solicitadas pelo usuário): dividir `server.py` (2860 linhas) e `CompanyModule.jsx` (1223 linhas) em múltiplos arquivos por aba — pendente/opcional.
+
 ## Backlog priorizado
 ### 2026-06 — Importação de currículo + LinkedIn + regra de salário + preferências/push do ponto + ícone adaptativo
 - **Importação de currículo (PDF) com IA + revisão**: `POST /resume/import-pdf` (base64, valida assinatura %PDF, ≤5MB, rate-limit 10/h) extrai texto (pypdf) e estrutura via `ai_json` (Claude). Retorna `extractedData` + `needsReview`; UI (`CandidateModule` card "Preencher automaticamente") pré-preenche o formulário para o candidato revisar e salvar. `POST /resume/import/{id}/confirm`, `DELETE /resume/import/{id}` (LGPD), coleção `resume_imports` (auditoria). LinkedIn PDF export reusa o mesmo fluxo (source=linkedin_pdf).

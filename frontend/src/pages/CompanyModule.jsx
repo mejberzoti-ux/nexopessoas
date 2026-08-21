@@ -1,5 +1,6 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { api, listFromCsv, downloadFile } from "@/lib/api";
+import { statusColor, statusBg } from "@/lib/status";
 import { useAuth } from "@/context/AuthContext";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import Feed from "@/components/Feed";
@@ -31,6 +32,171 @@ function AdherenceBar({ value }) {
   );
 }
 
+const EMPTY_JOB = { title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" };
+const ASO_TYPE_OPTIONS = [["admissional", "Admissional"], ["periodico", "Periódico"], ["demissional", "Demissional"], ["retorno", "Retorno ao trabalho"], ["mudanca_funcao", "Mudança de função"]];
+const EMPTY_ASO = { exam_type: "admissional", clinic_name: "", clinic_address: "", scheduled_at: "", notes: "" };
+
+function JobForm({ form, setForm, depts, onSubmit }) {
+  const upd = (k, v) => setForm({ ...form, [k]: v });
+  return (
+    <Card className="mb-5">
+      <div className="grid gap-3">
+        <Input data-testid="job-title" placeholder="Título da vaga *" value={form.title} onChange={(e) => upd("title", e.target.value)} />
+        <Textarea data-testid="job-desc" rows={2} placeholder="Descrição / responsabilidades" value={form.description} onChange={(e) => upd("description", e.target.value)} />
+        <div className="grid grid-cols-2 gap-3">
+          <Input data-testid="job-req" placeholder="Requisitos obrigatórios (vírgula)" value={form.requirements} onChange={(e) => upd("requirements", e.target.value)} />
+          <Input placeholder="Desejáveis (vírgula)" value={form.desirables} onChange={(e) => upd("desirables", e.target.value)} />
+          <Input placeholder="Local" value={form.location} onChange={(e) => upd("location", e.target.value)} />
+          <Input placeholder="Modelo (remoto/híbrido)" value={form.work_mode} onChange={(e) => upd("work_mode", e.target.value)} />
+          <Input placeholder="Senioridade" value={form.seniority} onChange={(e) => upd("seniority", e.target.value)} />
+        </div>
+        <div className="rounded-xl border border-slate-200 p-3 space-y-2">
+          <div className="flex items-center gap-4 text-sm">
+            <span className="font-semibold text-[#173B67]">Salário</span>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer"><input data-testid="salary-type-fixo" type="radio" name="stype" checked={form.salary_type === "fixo"} onChange={() => upd("salary_type", "fixo")} /> Valor fixo</label>
+            <label className="inline-flex items-center gap-1.5 cursor-pointer"><input data-testid="salary-type-faixa" type="radio" name="stype" checked={form.salary_type === "faixa"} onChange={() => upd("salary_type", "faixa")} /> Faixa salarial</label>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <Input data-testid="salary-min" type="number" placeholder="Salário (R$) *" value={form.salary_min} onChange={(e) => upd("salary_min", e.target.value)} />
+            {form.salary_type === "faixa" && <Input data-testid="salary-max" type="number" placeholder="Até (R$) *" value={form.salary_max} onChange={(e) => upd("salary_max", e.target.value)} />}
+          </div>
+          <label className="flex items-center gap-2 text-xs text-[#667085] cursor-pointer">
+            <input data-testid="show-salary" type="checkbox" checked={form.show_salary_publicly} onChange={(e) => upd("show_salary_publicly", e.target.checked)} />
+            Exibir o salário publicamente (o valor é sempre obrigatório internamente)
+          </label>
+          <p className="text-[11px] text-[#E9826E]">Não é permitido "salário a combinar". Informe um valor ou faixa.</p>
+        </div>
+        <select data-testid="job-dept" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={form.department_id} onChange={(e) => upd("department_id", e.target.value)}>
+          <option value="">Setor (para budget de vagas)</option>
+          {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+        </select>
+        <div className="flex justify-end"><Btn data-testid="job-create-submit" onClick={onSubmit} variant="accent">Publicar vaga</Btn></div>
+      </div>
+    </Card>
+  );
+}
+
+function JobCard({ job, selected, onAI, onApplicants }) {
+  return (
+    <Card data-testid={`company-job-${job.id}`} className={selected?.id === job.id ? "ring-2 ring-[#7257C7]" : ""}>
+      <div className="flex items-start justify-between">
+        <div>
+          <h3 className="font-display font-bold text-[#173B67]">{job.title}</h3>
+          <p className="text-xs text-[#667085]">{(job.requirements || []).join(" · ")}</p>
+        </div>
+        <span className="text-xs rounded-full bg-[#20B486]/10 text-[#20B486] px-2 py-0.5 font-semibold">{job.status}</span>
+      </div>
+      <div className="mt-3 grid gap-2">
+        <Btn data-testid={`ai-suggest-${job.id}`} onClick={() => onAI(job)} variant="purple" className="w-full">
+          <Sparkles className="h-4 w-4" /> Sugerir candidatos com IA
+        </Btn>
+        <Btn data-testid={`view-applicants-${job.id}`} onClick={() => onApplicants(job)} variant="ghost" className="w-full">
+          <Users className="h-4 w-4" /> Ver candidaturas
+        </Btn>
+      </div>
+    </Card>
+  );
+}
+
+function AISuggestionsPanel({ selected, loadingAI, suggestions }) {
+  return (
+    <Card data-testid="ai-suggestions-panel">
+      <div className="flex items-center gap-2 mb-3">
+        <Users className="h-5 w-5 text-[#7257C7]" />
+        <h3 className="font-display font-bold text-[#173B67]">Candidatos sugeridos — {selected.title}</h3>
+      </div>
+      {loadingAI && (
+        <div className="flex items-center gap-2 text-sm text-[#667085] py-6 justify-center">
+          <Loader2 className="h-5 w-5 animate-spin text-[#7257C7]" /> A IA está analisando o banco de talentos...
+        </div>
+      )}
+      {!loadingAI && suggestions.length === 0 && (
+        <p className="text-sm text-[#667085]">Nenhuma sugestão. Cadastre currículos no banco de talentos.</p>
+      )}
+      <div className="space-y-4">
+        {suggestions.map((s, i) => (
+          <div key={s.candidate_id || s.name} data-testid={`suggestion-${i}`} className="rounded-xl border border-slate-200 p-4">
+            <div className="flex items-center justify-between mb-2">
+              <span className="font-semibold text-[#173B67] flex items-center gap-1.5">
+                {i === 0 && <Star className="h-4 w-4 text-[#20B486] fill-current" />}{s.name}
+              </span>
+            </div>
+            <AdherenceBar value={s.adherence || 0} />
+            <p className="mt-2 text-sm text-[#263238]">{s.summary}</p>
+            {s.matched?.length > 0 && <p className="mt-2 text-xs text-[#20B486]"><b>Atende:</b> {s.matched.join(", ")}</p>}
+            {s.missing?.length > 0 && <p className="text-xs text-[#E9826E]"><b>Atenção:</b> {s.missing.join(", ")}</p>}
+            {s.interview_questions?.length > 0 && (
+              <details className="mt-2">
+                <summary className="text-xs font-semibold text-[#2C75B9] cursor-pointer">Perguntas para entrevista</summary>
+                <ul className="mt-1 list-disc list-inside text-xs text-[#263238] space-y-0.5">
+                  {s.interview_questions.map((q) => <li key={q}>{q}</li>)}
+                </ul>
+              </details>
+            )}
+          </div>
+        ))}
+      </div>
+    </Card>
+  );
+}
+
+function AsoInlineForm({ asoForm, setAsoForm, onSubmit, onCancel, candidateId }) {
+  const upd = (k, v) => setAsoForm({ ...asoForm, [k]: v });
+  return (
+    <div data-testid={`aso-form-${candidateId}`} className="mt-3 rounded-xl bg-[#7257C7]/5 border border-[#7257C7]/20 p-3 space-y-2">
+      <p className="text-xs font-semibold text-[#7257C7]">Agendar exame ocupacional (ASO)</p>
+      <select data-testid="aso-type" className="w-full rounded-lg border border-slate-200 px-2 py-2 text-sm" value={asoForm.exam_type} onChange={(e) => upd("exam_type", e.target.value)}>
+        {ASO_TYPE_OPTIONS.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+      </select>
+      <Input data-testid="aso-clinic" placeholder="Clínica / laboratório" value={asoForm.clinic_name} onChange={(e) => upd("clinic_name", e.target.value)} />
+      <Input data-testid="aso-address" placeholder="Endereço (opcional)" value={asoForm.clinic_address} onChange={(e) => upd("clinic_address", e.target.value)} />
+      <Input data-testid="aso-datetime" type="datetime-local" value={asoForm.scheduled_at} onChange={(e) => upd("scheduled_at", e.target.value)} />
+      <div className="flex gap-2">
+        <Btn data-testid={`aso-submit-${candidateId}`} onClick={onSubmit} variant="purple" className="!py-1.5"><Stethoscope className="h-4 w-4" /> Agendar e enviar guia</Btn>
+        <Btn onClick={onCancel} variant="ghost" className="!py-1.5">Cancelar</Btn>
+      </div>
+    </div>
+  );
+}
+
+function ApplicantsPanel({ selected, applicants, onDecide, asoFor, setAsoFor, asoForm, setAsoForm, onScheduleAso }) {
+  return (
+    <Card data-testid="applicants-panel" className="mt-4">
+      <div className="flex items-center gap-2 mb-3">
+        <Users className="h-5 w-5 text-[#20B486]" />
+        <h3 className="font-display font-bold text-[#173B67]">Candidaturas{selected ? ` — ${selected.title}` : ""}</h3>
+      </div>
+      {applicants.length === 0 && <p className="text-sm text-[#667085]">Nenhuma candidatura recebida para esta vaga ainda.</p>}
+      <div className="space-y-3">
+        {applicants.map((a) => {
+          const st = a.status || "recebida";
+          const stColor = statusColor(st);
+          return (
+            <div key={a.id} data-testid={`applicant-${a.id}`} className="rounded-xl border border-slate-200 p-3">
+              <div className="flex items-center justify-between">
+                <span className="font-semibold text-[#173B67] text-sm">{a.candidate_name}</span>
+                <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: `${stColor}20`, color: stColor }}>{st}</span>
+              </div>
+              {a.ai_score != null && <p className="mt-1 text-xs text-[#667085]">Aderência IA: <b className="text-[#7257C7]">{a.ai_score}%</b></p>}
+              {a.cover && <p className="mt-1 text-xs text-[#667085] line-clamp-2">{a.cover}</p>}
+              <div className="mt-2 flex flex-wrap gap-2">
+                <button data-testid={`approve-${a.id}`} onClick={() => onDecide(a.id, "aprovado")} className="text-xs inline-flex items-center gap-1 text-[#20B486] font-semibold hover:underline"><Check className="h-3.5 w-3.5" /> Aprovar</button>
+                <button data-testid={`interview-${a.id}`} onClick={() => onDecide(a.id, "entrevista")} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] font-semibold hover:underline"><Users className="h-3.5 w-3.5" /> Entrevista</button>
+                <button data-testid={`reject-${a.id}`} onClick={() => onDecide(a.id, "reprovado")} className="text-xs inline-flex items-center gap-1 text-[#E9826E] font-semibold hover:underline"><X className="h-3.5 w-3.5" /> Reprovar</button>
+                <button data-testid={`aso-open-${a.id}`} onClick={() => setAsoFor(asoFor === a.id ? null : a.id)} className="text-xs inline-flex items-center gap-1 text-[#7257C7] font-semibold hover:underline"><Stethoscope className="h-3.5 w-3.5" /> Agendar ASO</button>
+              </div>
+              {asoFor === a.id && (
+                <AsoInlineForm asoForm={asoForm} setAsoForm={setAsoForm} candidateId={a.id}
+                  onSubmit={() => onScheduleAso(a.candidate_id)} onCancel={() => setAsoFor(null)} />
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </Card>
+  );
+}
+
 function JobsTab() {
   const [jobs, setJobs] = useState([]);
   const [selected, setSelected] = useState(null);
@@ -40,8 +206,8 @@ function JobsTab() {
   const [depts, setDepts] = useState([]);
   const [applicants, setApplicants] = useState(null);
   const [asoFor, setAsoFor] = useState(null);
-  const [asoForm, setAsoForm] = useState({ exam_type: "admissional", clinic_name: "", clinic_address: "", scheduled_at: "", notes: "" });
-  const [form, setForm] = useState({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" });
+  const [asoForm, setAsoForm] = useState(EMPTY_ASO);
+  const [form, setForm] = useState(EMPTY_JOB);
 
   const load = useCallback(() => api.get("/jobs").then((r) => setJobs(r.data.jobs)), []);
   useEffect(() => { load(); api.get("/departments").then((r) => setDepts(r.data.departments)).catch(() => {}); }, [load]);
@@ -56,7 +222,7 @@ function JobsTab() {
       });
       toast.success("Vaga publicada!");
       setCreating(false);
-      setForm({ title: "", description: "", requirements: "", desirables: "", location: "", work_mode: "", seniority: "", salary_type: "fixo", salary_min: "", salary_max: "", show_salary_publicly: true, department_id: "" });
+      setForm(EMPTY_JOB);
       load();
     } catch (e) {
       toast.error(e.response?.data?.detail || "Erro ao criar vaga");
@@ -107,7 +273,7 @@ function JobsTab() {
       await api.post("/company/aso", { person_id: personId, ...asoForm });
       toast.success("Exame ASO agendado — guia enviada ao candidato");
       setAsoFor(null);
-      setAsoForm({ exam_type: "admissional", clinic_name: "", clinic_address: "", scheduled_at: "", notes: "" });
+      setAsoForm(EMPTY_ASO);
     } catch (e) {
       toast.error(e.response?.data?.detail || "Erro ao agendar ASO");
     }
@@ -120,162 +286,21 @@ function JobsTab() {
         <Btn data-testid="new-job-btn" onClick={() => setCreating(!creating)}><Plus className="h-4 w-4" /> Nova vaga</Btn>
       </div>
 
-      {creating && (
-        <Card className="mb-5" >
-          <div className="grid gap-3">
-            <Input data-testid="job-title" placeholder="Título da vaga *" value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} />
-            <Textarea data-testid="job-desc" rows={2} placeholder="Descrição / responsabilidades" value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} />
-            <div className="grid grid-cols-2 gap-3">
-              <Input data-testid="job-req" placeholder="Requisitos obrigatórios (vírgula)" value={form.requirements} onChange={(e) => setForm({ ...form, requirements: e.target.value })} />
-              <Input placeholder="Desejáveis (vírgula)" value={form.desirables} onChange={(e) => setForm({ ...form, desirables: e.target.value })} />
-              <Input placeholder="Local" value={form.location} onChange={(e) => setForm({ ...form, location: e.target.value })} />
-              <Input placeholder="Modelo (remoto/híbrido)" value={form.work_mode} onChange={(e) => setForm({ ...form, work_mode: e.target.value })} />
-              <Input placeholder="Senioridade" value={form.seniority} onChange={(e) => setForm({ ...form, seniority: e.target.value })} />
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3 space-y-2">
-              <div className="flex items-center gap-4 text-sm">
-                <span className="font-semibold text-[#173B67]">Salário</span>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer"><input data-testid="salary-type-fixo" type="radio" name="stype" checked={form.salary_type === "fixo"} onChange={() => setForm({ ...form, salary_type: "fixo" })} /> Valor fixo</label>
-                <label className="inline-flex items-center gap-1.5 cursor-pointer"><input data-testid="salary-type-faixa" type="radio" name="stype" checked={form.salary_type === "faixa"} onChange={() => setForm({ ...form, salary_type: "faixa" })} /> Faixa salarial</label>
-              </div>
-              <div className="grid grid-cols-2 gap-2">
-                <Input data-testid="salary-min" type="number" placeholder="Salário (R$) *" value={form.salary_min} onChange={(e) => setForm({ ...form, salary_min: e.target.value })} />
-                {form.salary_type === "faixa" && <Input data-testid="salary-max" type="number" placeholder="Até (R$) *" value={form.salary_max} onChange={(e) => setForm({ ...form, salary_max: e.target.value })} />}
-              </div>
-              <label className="flex items-center gap-2 text-xs text-[#667085] cursor-pointer">
-                <input data-testid="show-salary" type="checkbox" checked={form.show_salary_publicly} onChange={(e) => setForm({ ...form, show_salary_publicly: e.target.checked })} />
-                Exibir o salário publicamente (o valor é sempre obrigatório internamente)
-              </label>
-              <p className="text-[11px] text-[#E9826E]">Não é permitido "salário a combinar". Informe um valor ou faixa.</p>
-            </div>
-            <select data-testid="job-dept" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={form.department_id} onChange={(e) => setForm({ ...form, department_id: e.target.value })}>
-              <option value="">Setor (para budget de vagas)</option>
-              {depts.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
-            </select>
-            <div className="flex justify-end"><Btn data-testid="job-create-submit" onClick={createJob} variant="accent">Publicar vaga</Btn></div>
-          </div>
-        </Card>
-      )}
+      {creating && <JobForm form={form} setForm={setForm} depts={depts} onSubmit={createJob} />}
 
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-3">
           {jobs.length === 0 && <p className="text-sm text-[#667085]">Nenhuma vaga publicada.</p>}
           {jobs.map((j) => (
-            <Card key={j.id} data-testid={`company-job-${j.id}`} className={selected?.id === j.id ? "ring-2 ring-[#7257C7]" : ""}>
-              <div className="flex items-start justify-between">
-                <div>
-                  <h3 className="font-display font-bold text-[#173B67]">{j.title}</h3>
-                  <p className="text-xs text-[#667085]">{(j.requirements || []).join(" · ")}</p>
-                </div>
-                <span className="text-xs rounded-full bg-[#20B486]/10 text-[#20B486] px-2 py-0.5 font-semibold">{j.status}</span>
-              </div>
-              <div className="mt-3 grid gap-2">
-                <Btn data-testid={`ai-suggest-${j.id}`} onClick={() => runAI(j)} variant="purple" className="w-full">
-                  <Sparkles className="h-4 w-4" /> Sugerir candidatos com IA
-                </Btn>
-                <Btn data-testid={`view-applicants-${j.id}`} onClick={() => viewApplicants(j)} variant="ghost" className="w-full">
-                  <Users className="h-4 w-4" /> Ver candidaturas
-                </Btn>
-              </div>
-            </Card>
+            <JobCard key={j.id} job={j} selected={selected} onAI={runAI} onApplicants={viewApplicants} />
           ))}
         </div>
 
         <div>
-          {selected && (
-            <Card data-testid="ai-suggestions-panel">
-              <div className="flex items-center gap-2 mb-3">
-                <Users className="h-5 w-5 text-[#7257C7]" />
-                <h3 className="font-display font-bold text-[#173B67]">Candidatos sugeridos — {selected.title}</h3>
-              </div>
-              {loadingAI && (
-                <div className="flex items-center gap-2 text-sm text-[#667085] py-6 justify-center">
-                  <Loader2 className="h-5 w-5 animate-spin text-[#7257C7]" /> A IA está analisando o banco de talentos...
-                </div>
-              )}
-              {!loadingAI && suggestions.length === 0 && (
-                <p className="text-sm text-[#667085]">Nenhuma sugestão. Cadastre currículos no banco de talentos.</p>
-              )}
-              <div className="space-y-4">
-                {suggestions.map((s, i) => (
-                  <div key={s.candidate_id || s.name} data-testid={`suggestion-${i}`} className="rounded-xl border border-slate-200 p-4">
-                    <div className="flex items-center justify-between mb-2">
-                      <span className="font-semibold text-[#173B67] flex items-center gap-1.5">
-                        {i === 0 && <Star className="h-4 w-4 text-[#20B486] fill-current" />}{s.name}
-                      </span>
-                    </div>
-                    <AdherenceBar value={s.adherence || 0} />
-                    <p className="mt-2 text-sm text-[#263238]">{s.summary}</p>
-                    {s.matched?.length > 0 && (
-                      <p className="mt-2 text-xs text-[#20B486]"><b>Atende:</b> {s.matched.join(", ")}</p>
-                    )}
-                    {s.missing?.length > 0 && (
-                      <p className="text-xs text-[#E9826E]"><b>Atenção:</b> {s.missing.join(", ")}</p>
-                    )}
-                    {s.interview_questions?.length > 0 && (
-                      <details className="mt-2">
-                        <summary className="text-xs font-semibold text-[#2C75B9] cursor-pointer">Perguntas para entrevista</summary>
-                        <ul className="mt-1 list-disc list-inside text-xs text-[#263238] space-y-0.5">
-                          {s.interview_questions.map((q) => <li key={q}>{q}</li>)}
-                        </ul>
-                      </details>
-                    )}
-                  </div>
-                ))}
-              </div>
-            </Card>
-          )}
+          {selected && <AISuggestionsPanel selected={selected} loadingAI={loadingAI} suggestions={suggestions} />}
           {applicants !== null && (
-            <Card data-testid="applicants-panel" className="mt-4">
-              <div className="flex items-center gap-2 mb-3">
-                <Users className="h-5 w-5 text-[#20B486]" />
-                <h3 className="font-display font-bold text-[#173B67]">Candidaturas{selected ? ` — ${selected.title}` : ""}</h3>
-              </div>
-              {applicants.length === 0 && (
-                <p className="text-sm text-[#667085]">Nenhuma candidatura recebida para esta vaga ainda.</p>
-              )}
-              <div className="space-y-3">
-                {applicants.map((a) => {
-                  const st = a.status || "recebida";
-                  const stColor = st === "aprovado" ? "#20B486" : st === "reprovado" ? "#E9826E" : st === "entrevista" ? "#2C75B9" : "#7257C7";
-                  return (
-                    <div key={a.id} data-testid={`applicant-${a.id}`} className="rounded-xl border border-slate-200 p-3">
-                      <div className="flex items-center justify-between">
-                        <span className="font-semibold text-[#173B67] text-sm">{a.candidate_name}</span>
-                        <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: `${stColor}20`, color: stColor }}>{st}</span>
-                      </div>
-                      {a.ai_score != null && <p className="mt-1 text-xs text-[#667085]">Aderência IA: <b className="text-[#7257C7]">{a.ai_score}%</b></p>}
-                      {a.cover && <p className="mt-1 text-xs text-[#667085] line-clamp-2">{a.cover}</p>}
-                      <div className="mt-2 flex flex-wrap gap-2">
-                        <button data-testid={`approve-${a.id}`} onClick={() => decideApp(a.id, "aprovado")} className="text-xs inline-flex items-center gap-1 text-[#20B486] font-semibold hover:underline"><Check className="h-3.5 w-3.5" /> Aprovar</button>
-                        <button data-testid={`interview-${a.id}`} onClick={() => decideApp(a.id, "entrevista")} className="text-xs inline-flex items-center gap-1 text-[#2C75B9] font-semibold hover:underline"><Users className="h-3.5 w-3.5" /> Entrevista</button>
-                        <button data-testid={`reject-${a.id}`} onClick={() => decideApp(a.id, "reprovado")} className="text-xs inline-flex items-center gap-1 text-[#E9826E] font-semibold hover:underline"><X className="h-3.5 w-3.5" /> Reprovar</button>
-                        <button data-testid={`aso-open-${a.id}`} onClick={() => setAsoFor(asoFor === a.id ? null : a.id)} className="text-xs inline-flex items-center gap-1 text-[#7257C7] font-semibold hover:underline"><Stethoscope className="h-3.5 w-3.5" /> Agendar ASO</button>
-                      </div>
-                      {asoFor === a.id && (
-                        <div data-testid={`aso-form-${a.id}`} className="mt-3 rounded-xl bg-[#7257C7]/5 border border-[#7257C7]/20 p-3 space-y-2">
-                          <p className="text-xs font-semibold text-[#7257C7]">Agendar exame ocupacional (ASO)</p>
-                          <select data-testid="aso-type" className="w-full rounded-lg border border-slate-200 px-2 py-2 text-sm" value={asoForm.exam_type} onChange={(e) => setAsoForm({ ...asoForm, exam_type: e.target.value })}>
-                            <option value="admissional">Admissional</option>
-                            <option value="periodico">Periódico</option>
-                            <option value="demissional">Demissional</option>
-                            <option value="retorno">Retorno ao trabalho</option>
-                            <option value="mudanca_funcao">Mudança de função</option>
-                          </select>
-                          <Input data-testid="aso-clinic" placeholder="Clínica / laboratório" value={asoForm.clinic_name} onChange={(e) => setAsoForm({ ...asoForm, clinic_name: e.target.value })} />
-                          <Input data-testid="aso-address" placeholder="Endereço (opcional)" value={asoForm.clinic_address} onChange={(e) => setAsoForm({ ...asoForm, clinic_address: e.target.value })} />
-                          <Input data-testid="aso-datetime" type="datetime-local" value={asoForm.scheduled_at} onChange={(e) => setAsoForm({ ...asoForm, scheduled_at: e.target.value })} />
-                          <div className="flex gap-2">
-                            <Btn data-testid={`aso-submit-${a.id}`} onClick={() => scheduleAso(a.candidate_id)} variant="purple" className="!py-1.5"><Stethoscope className="h-4 w-4" /> Agendar e enviar guia</Btn>
-                            <Btn onClick={() => setAsoFor(null)} variant="ghost" className="!py-1.5">Cancelar</Btn>
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </Card>
+            <ApplicantsPanel selected={selected} applicants={applicants} onDecide={decideApp}
+              asoFor={asoFor} setAsoFor={setAsoFor} asoForm={asoForm} setAsoForm={setAsoForm} onScheduleAso={scheduleAso} />
           )}
         </div>
       </div>
@@ -319,6 +344,12 @@ function EmployeesTab() {
   const loadContracts = useCallback(() => api.get("/company/contracts").then((r) => setContracts(r.data.contracts)), []);
   const loadHolerites = useCallback(() => api.get("/company/holerites").then((r) => setHolerites(r.data.holerites)), []);
   useEffect(() => { load(); loadContracts(); loadHolerites(); api.get("/departments").then((r) => setDepts(r.data.departments)); }, [load, loadContracts, loadHolerites]);
+  const activeEmps = useMemo(() => emps.filter((e) => e.status !== "desligado"), [emps]);
+
+  const contractStatusLabel = (c) => {
+    if (c.status === "assinado") return c.signature?.provider === "zapsign" ? "assinado (certificado)" : "assinado";
+    return c.certified ? "aguardando ZapSign" : "aguardando assinatura";
+  };
 
   const add = async () => {
     if (!form.name || !form.email) return toast.error("Nome e e-mail obrigatórios");
@@ -438,7 +469,7 @@ function EmployeesTab() {
         <div className="grid gap-3">
           <select data-testid="hol-emp" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.employee_id} onChange={(e) => setHolForm({ ...holForm, employee_id: e.target.value })}>
             <option value="">Selecione o funcionário</option>
-            {emps.filter((e) => e.status !== "desligado").map((e2) => <option key={e2.id} value={e2.id}>{e2.name}</option>)}
+            {activeEmps.map((e2) => <option key={e2.id} value={e2.id}>{e2.name}</option>)}
           </select>
           <div className="grid grid-cols-2 gap-3">
             <select data-testid="hol-tipo" className="rounded-xl border border-slate-200 px-3 py-2.5 text-sm" value={holForm.tipo} onChange={(e) => setHolForm({ ...holForm, tipo: e.target.value })}>
@@ -496,7 +527,7 @@ function EmployeesTab() {
               </div>
               <div className="flex items-center gap-2">
                 <span className="text-xs rounded-full px-2 py-0.5 font-semibold" style={{ backgroundColor: c.status === "assinado" ? "#20B48620" : "#7257C720", color: c.status === "assinado" ? "#20B486" : "#7257C7" }}>
-                  {c.status === "assinado" ? (c.signature?.provider === "zapsign" ? "assinado (certificado)" : "assinado") : c.certified ? "aguardando ZapSign" : "aguardando assinatura"}
+                  {contractStatusLabel(c)}
                 </span>
                 {c.status !== "assinado" && !c.certified && (
                   <button data-testid={`certified-send-${c.id}`} onClick={() => sendCertified(c.id)} className="text-xs inline-flex items-center gap-1 text-[#20B486] hover:underline font-semibold">
@@ -876,7 +907,7 @@ function ManagementTab() {
               {vacations.map((v) => (
                 <div key={v.id || v.name} className="text-sm flex justify-between">
                   <span className="text-[#263238]">{v.name} <span className="text-[#667085]">· {v.department_name || "sem setor"}</span></span>
-                  <span className={`font-semibold ${v.days_left < 0 ? "text-[#E9826E]" : v.days_left <= 30 ? "text-[#E9826E]" : "text-[#2C75B9]"}`}>
+                  <span className={`font-semibold ${v.days_left <= 30 ? "text-[#E9826E]" : "text-[#2C75B9]"}`}>
                     {v.days_left < 0 ? "vencida" : `${v.days_left}d`}
                   </span>
                 </div>
@@ -951,8 +982,8 @@ function AtestadosTab() {
                 )}
               </div>
               <span className="text-xs rounded-full px-2 py-1 font-semibold whitespace-nowrap"
-                style={{ backgroundColor: a.status === "abonado" ? "#20B48620" : a.status === "rejeitado" ? "#E9826E20" : "#7257C720",
-                         color: a.status === "abonado" ? "#20B486" : a.status === "rejeitado" ? "#E9826E" : "#7257C7" }}>
+                style={{ backgroundColor: statusBg(a.status),
+                         color: statusColor(a.status) }}>
                 {a.status}{a.abono_hours ? ` · ${a.abono_hours}h` : ""}
               </span>
             </div>
@@ -1131,7 +1162,7 @@ function ASOAdminTab() {
   };
 
   const fmtDate = (iso) => { try { return new Date(iso).toLocaleString("pt-BR"); } catch { return iso; } };
-  const stColor = (s) => (s === "realizado" ? "#20B486" : s === "cancelado" ? "#E9826E" : "#7257C7");
+  const stColor = (s) => statusColor(s);
 
   return (
     <div className="max-w-4xl space-y-3" data-testid="aso-admin-tab">

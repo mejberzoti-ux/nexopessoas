@@ -1,5 +1,6 @@
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useMemo } from "react";
 import { api, listFromCsv, linesToList, fileToBase64, downloadFile } from "@/lib/api";
+import { statusColor } from "@/lib/status";
 import ModuleShell, { Card, Btn, Input, Textarea } from "@/components/ModuleShell";
 import { toast } from "sonner";
 import { Save, MapPin, Briefcase, Check, Loader2, Sparkles, Gamepad2, Trophy, ArrowRight, Upload, Linkedin, ShieldCheck, Stethoscope, Download, CalendarClock } from "lucide-react";
@@ -10,6 +11,55 @@ const TABS = [
   { id: "jobs", label: "Vagas" },
   { id: "exames", label: "Exames" },
 ];
+
+const FieldLabel = ({ children }) => <label className="text-sm font-semibold text-[#263238] block mb-1">{children}</label>;
+
+function ResumeImportCard({ importing, onImport, onLinkedIn }) {
+  return (
+    <Card data-testid="resume-import-card">
+      <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><Sparkles className="h-5 w-5 text-[#7257C7]" /> Preencher automaticamente</h3>
+      <p className="text-sm text-[#667085] mt-1">Importe seu currículo e a IA preenche seu perfil. Nada é salvo sem a sua revisão e confirmação.</p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <label data-testid="import-pdf-label" className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer text-white ${importing ? "bg-slate-400" : "bg-[#173B67] hover:bg-[#0f2b4d]"}`}>
+          {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Importar currículo (PDF)
+          <input data-testid="import-pdf-input" type="file" accept="application/pdf" className="hidden" disabled={importing} onChange={(e) => e.target.files[0] && onImport(e.target.files[0], "pdf")} />
+        </label>
+        <label className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer text-white ${importing ? "bg-slate-400" : "bg-[#0A66C2] hover:opacity-90"}`}>
+          <Linkedin className="h-4 w-4" /> Importar PDF do LinkedIn
+          <input data-testid="import-linkedin-pdf-input" type="file" accept="application/pdf" className="hidden" disabled={importing} onChange={(e) => e.target.files[0] && onImport(e.target.files[0], "linkedin_pdf")} />
+        </label>
+        <Btn data-testid="linkedin-oauth-btn" onClick={onLinkedIn} variant="ghost"><Linkedin className="h-4 w-4 text-[#0A66C2]" /> Entrar com LinkedIn</Btn>
+      </div>
+      <p className="mt-3 text-[11px] text-[#98a2b3] flex items-start gap-1.5"><ShieldCheck className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[#20B486]" /> Seus dados são usados apenas para montar seu perfil profissional (LGPD). Você revisa tudo antes de salvar. Aceita PDF de até 5MB.</p>
+    </Card>
+  );
+}
+
+function ResumeForm({ f, setF, save, saving }) {
+  const upd = (key) => (e) => setF({ ...f, [key]: e.target.value });
+  return (
+    <Card>
+      <div className="grid gap-4">
+        <div><FieldLabel>Título profissional</FieldLabel><Input data-testid="resume-headline" placeholder="Ex: Desenvolvedora Python Sênior" value={f.headline} onChange={upd("headline")} /></div>
+        <div><FieldLabel>Resumo de carreira</FieldLabel><Textarea data-testid="resume-summary" rows={3} value={f.summary} onChange={upd("summary")} /></div>
+        <div className="grid grid-cols-2 gap-4">
+          <div><FieldLabel>Localização</FieldLabel><Input data-testid="resume-location" placeholder="Cidade/UF" value={f.location} onChange={upd("location")} /></div>
+          <div><FieldLabel>Modelo de trabalho</FieldLabel><Input placeholder="remoto / híbrido / presencial" value={f.work_mode} onChange={upd("work_mode")} /></div>
+        </div>
+        <div><FieldLabel>Pretensão salarial</FieldLabel><Input placeholder="Ex: R$ 12.000" value={f.desired_salary} onChange={upd("desired_salary")} /></div>
+        <div><FieldLabel>Habilidades (separadas por vírgula)</FieldLabel><Input data-testid="resume-skills" placeholder="Python, FastAPI, AWS" value={f.skills} onChange={upd("skills")} /></div>
+        <div><FieldLabel>Idiomas (separados por vírgula)</FieldLabel><Input placeholder="Português, Inglês" value={f.languages} onChange={upd("languages")} /></div>
+        <div><FieldLabel>Experiências (uma por linha)</FieldLabel><Textarea data-testid="resume-experiences" rows={3} placeholder="Cargo — Empresa (período): descrição" value={f.experiences} onChange={upd("experiences")} /></div>
+        <div><FieldLabel>Formação (uma por linha)</FieldLabel><Textarea rows={2} placeholder="Curso — Instituição" value={f.education} onChange={upd("education")} /></div>
+        <div className="flex justify-end">
+          <Btn data-testid="resume-save" onClick={save} disabled={saving} variant="accent">
+            {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar currículo
+          </Btn>
+        </div>
+      </div>
+    </Card>
+  );
+}
 
 function ResumeTab() {
   const [f, setF] = useState({
@@ -87,50 +137,13 @@ function ResumeTab() {
     }
   };
 
-  const L = ({ children }) => <label className="text-sm font-semibold text-[#263238] block mb-1">{children}</label>;
-
   return (
     <div className="max-w-2xl space-y-4" data-testid="resume-tab">
-      <Card data-testid="resume-import-card">
-        <h3 className="font-display font-bold text-[#173B67] flex items-center gap-2"><Sparkles className="h-5 w-5 text-[#7257C7]" /> Preencher automaticamente</h3>
-        <p className="text-sm text-[#667085] mt-1">Importe seu currículo e a IA preenche seu perfil. Nada é salvo sem a sua revisão e confirmação.</p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <label data-testid="import-pdf-label" className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer text-white ${importing ? "bg-slate-400" : "bg-[#173B67] hover:bg-[#0f2b4d]"}`}>
-            {importing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Upload className="h-4 w-4" />} Importar currículo (PDF)
-            <input data-testid="import-pdf-input" type="file" accept="application/pdf" className="hidden" disabled={importing} onChange={(e) => e.target.files[0] && importPdf(e.target.files[0], "pdf")} />
-          </label>
-          <label className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold cursor-pointer text-white ${importing ? "bg-slate-400" : "bg-[#0A66C2] hover:opacity-90"}`}>
-            <Linkedin className="h-4 w-4" /> Importar PDF do LinkedIn
-            <input data-testid="import-linkedin-pdf-input" type="file" accept="application/pdf" className="hidden" disabled={importing} onChange={(e) => e.target.files[0] && importPdf(e.target.files[0], "linkedin_pdf")} />
-          </label>
-          <Btn data-testid="linkedin-oauth-btn" onClick={startLinkedIn} variant="ghost"><Linkedin className="h-4 w-4 text-[#0A66C2]" /> Entrar com LinkedIn</Btn>
-        </div>
-        <p className="mt-3 text-[11px] text-[#98a2b3] flex items-start gap-1.5"><ShieldCheck className="h-3.5 w-3.5 mt-0.5 shrink-0 text-[#20B486]" /> Seus dados são usados apenas para montar seu perfil profissional (LGPD). Você revisa tudo antes de salvar. Aceita PDF de até 5MB.</p>
-      </Card>
-      <Card>
-        <div className="grid gap-4">
-          <div><L>Título profissional</L><Input data-testid="resume-headline" placeholder="Ex: Desenvolvedora Python Sênior" value={f.headline} onChange={(e) => setF({ ...f, headline: e.target.value })} /></div>
-          <div><L>Resumo de carreira</L><Textarea data-testid="resume-summary" rows={3} value={f.summary} onChange={(e) => setF({ ...f, summary: e.target.value })} /></div>
-          <div className="grid grid-cols-2 gap-4">
-            <div><L>Localização</L><Input data-testid="resume-location" placeholder="Cidade/UF" value={f.location} onChange={(e) => setF({ ...f, location: e.target.value })} /></div>
-            <div><L>Modelo de trabalho</L><Input placeholder="remoto / híbrido / presencial" value={f.work_mode} onChange={(e) => setF({ ...f, work_mode: e.target.value })} /></div>
-          </div>
-          <div><L>Pretensão salarial</L><Input placeholder="Ex: R$ 12.000" value={f.desired_salary} onChange={(e) => setF({ ...f, desired_salary: e.target.value })} /></div>
-          <div><L>Habilidades (separadas por vírgula)</L><Input data-testid="resume-skills" placeholder="Python, FastAPI, AWS" value={f.skills} onChange={(e) => setF({ ...f, skills: e.target.value })} /></div>
-          <div><L>Idiomas (separados por vírgula)</L><Input placeholder="Português, Inglês" value={f.languages} onChange={(e) => setF({ ...f, languages: e.target.value })} /></div>
-          <div><L>Experiências (uma por linha)</L><Textarea data-testid="resume-experiences" rows={3} placeholder="Cargo — Empresa (período): descrição" value={f.experiences} onChange={(e) => setF({ ...f, experiences: e.target.value })} /></div>
-          <div><L>Formação (uma por linha)</L><Textarea rows={2} placeholder="Curso — Instituição" value={f.education} onChange={(e) => setF({ ...f, education: e.target.value })} /></div>
-          <div className="flex justify-end">
-            <Btn data-testid="resume-save" onClick={save} disabled={saving} variant="accent">
-              {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Save className="h-4 w-4" />} Salvar currículo
-            </Btn>
-          </div>
-        </div>
-      </Card>
+      <ResumeImportCard importing={importing} onImport={importPdf} onLinkedIn={startLinkedIn} />
+      <ResumeForm f={f} setF={setF} save={save} saving={saving} />
     </div>
   );
 }
-
 function JobsTab() {
   const [jobs, setJobs] = useState([]);
   const load = useCallback(() => api.get("/jobs").then((r) => setJobs(r.data.jobs)), []);
@@ -220,7 +233,7 @@ function ExamesTab() {
   };
 
   const fmtDate = (iso) => { try { return new Date(iso).toLocaleString("pt-BR"); } catch { return iso; } };
-  const stColor = (s) => (s === "realizado" ? "#20B486" : s === "cancelado" ? "#E9826E" : "#7257C7");
+  const stColor = (s) => statusColor(s);
 
   return (
     <div className="max-w-2xl space-y-3" data-testid="exames-tab">
@@ -253,6 +266,10 @@ function GamesTab() {
   const [answers, setAnswers] = useState({});
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const sortedTraits = useMemo(
+    () => (result?.profile?.traits ? Object.entries(result.profile.traits).sort((a, b) => b[1] - a[1]) : []),
+    [result]
+  );
 
   useEffect(() => { api.get("/games/questions").then((r) => setQuestions(r.data.questions)); }, []);
 
@@ -288,7 +305,7 @@ function GamesTab() {
           </div>
           <p className="mt-3 text-sm text-[#263238]">{p.summary}</p>
           <div className="mt-5 space-y-2">
-            {Object.entries(p.traits).sort((a, b) => b[1] - a[1]).map(([k, v]) => (
+            {sortedTraits.map(([k, v]) => (
               <div key={k}>
                 <div className="flex justify-between text-xs text-[#667085] mb-0.5"><span>{k}</span><span>{v}%</span></div>
                 <div className="h-2 rounded-full bg-slate-100 overflow-hidden">
